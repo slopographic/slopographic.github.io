@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>File convert: photos of receipts to PDF, Find the document and crop, the Look, Fit, one per file, and Adjust the crop in Slop Scan</title>
+  <style>body { margin: 0; } iframe { width: 1280px; height: 900px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script>try { localStorage.setItem('slop-firstrun:convert', '1'); localStorage.setItem('slop-consent', JSON.stringify({ v: 1, ads: false, analytics: false, t: Date.now() })); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script src="../../vendor/pdf-lib/pdf-lib.min.js"></script>
+  <script type="module">
+  // Covers: convert/js/core/images-pdf.js, convert/js/core/doc-crop.js, convert/js/core/pdf-images.js, convert/js/core/catalog.js, convert/js/core/keywords.js
+  // Covers: convert/js/ui/scan-fix.js, convert/js/ui/options.js, convert/js/ui/list-view.js, convert/js/ui/file-row.js, convert/js/ui/file-opts.js
+  // Covers: convert/js/ui/chain-opts.js, convert/js/ui/ai-commands.js, convert/css/tool.css, scan/js/core/crop.js, scan/js/core/detect.js
+  // Covers: shared/intake/outtake.js, shared/hub.js
+  // Drawn photos (tests/scan/receipt-photos.js): a long thin receipt on a dark table, one on a light table, a table alone.
+  import { receiptPhoto, RECEIPTS, ASPECT } from '../scan/receipt-photos.js';
+  const { describe, it, expect, waitFor } = SlopTest;
+  let F, W, D, T, opened = [];
+  const $ = (s) => D.querySelector(s);
+  const $$ = (s) => [...D.querySelectorAll(s)];
+  const row = (name) => $$('li.cv-file').find((li) => li.querySelector('.cv-file-name').textContent === name);
+  const names = () => T.outputs.map((o) => o.name);
+  const setOpt = (id, v) => { const el = $('#' + id); el.value = v; el.dispatchEvent(new W.Event('change', { bubbles: true })); };
+  const conv = { id: 'images-to-pdf', options: [] };
+  const scanLoaded = () => !!W.SlopScan || W.performance.getEntriesByType('resource').some((e) => /\/scan\/js\//.test(e.name)) || [...D.scripts].some((s) => /\/scan\/js\//.test(s.src));
+  const photos = () => Promise.all(RECEIPTS.map((o) => receiptPhoto(o))).then((list) => list.map((f) => new W.File([f], f.name, { type: f.type })));
+  async function pages(blob) {
+    const doc = await PDFLib.PDFDocument.load(new Uint8Array(await blob.arrayBuffer()));
+    return doc.getPages().map((p) => p.getSize());
+  }
+  const near = (a, b, tol) => Math.abs(a - b) / b < tol;
+  const driveIds = (url) => new URL(url).searchParams.get('drive').split(',');
+
+  async function open(src, width = 1280) {
+    if (F) F.remove();
+    F = document.createElement('iframe'); F.style.width = width + 'px'; F.src = src; document.body.append(F);
+    await waitFor(() => F.contentWindow && F.contentWindow.document.querySelector('[data-convert-root]') && F.contentWindow.document.querySelector('[data-convert-root]').convertTool, { timeout: 30000 });
+    W = F.contentWindow; D = W.document; T = $('[data-convert-root]').convertTool;
+    if (W.SlopBanner && W.SlopBanner.remove) W.SlopBanner.remove();
+    opened = [];
+    W.open = (url) => { opened.push(url); return {}; };   // Slop Scan would open in a new tab
+  }
+  async function three() {
+    T.clear();
+    await T.addFiles(await photos());
+    await waitFor(() => T.items.length === 3);
+    T.setTarget('images-to-pdf');
+  }
+
+  describe('Images to PDF: Find the document and crop', () => {
+    it('loads nothing of Slop Scan for an ordinary Images to PDF; the crop is off; ticking it picks Fit for every photo', async () => {
+      await open('../../convert/index.html?to=images-to-pdf');
+      await three();
+      const id = T.items[0].id;
+      expect($(`#cv-o-${id}-crop`).checked).toBe(false);
+      expect($(`#cv-o-${id}-look`).value).toBe('original');
+      expect([...$(`#cv-o-${id}-look`).options].map((o) => o.textContent)).toEqual(['Original', 'Clean (greyscale)', 'Black & white']);
+      expect($(`#cv-o-${id}-page`).value).toBe('a4');
+      await T.run();
+      expect(names()).toEqual(['images.pdf']);
+      expect((await pages(T.outputs[0].blob)).map((s) => Math.round(s.width))).toEqual([595, 595, 595]);
+      expect(scanLoaded()).toBe(false);
+      $(`#cv-o-${id}-crop`).click();
+      expect(T.items.every((i) => T.valuesOf(i, conv).crop === true && T.valuesOf(i, conv).page === 'fit')).toBe(true);
+      expect($(`#cv-o-${T.items[1].id}-page`).value).toBe('fit');
+    }, { timeout: 60000 });
+
+    it('One per file: each receipt is a page of its own shape at A4 width; the table photo is kept whole and named', async () => {
+      setOpt(`cv-o-${T.items[0].id}-margin`, '0');
+      setOpt(`cv-o-${T.items[0].id}-output`, 'each');
+      await T.run();
+      expect(names()).toEqual(['cafe.pdf', 'hardware.pdf', 'table.pdf']);
+      const [cafe, hardware, table] = await Promise.all(T.outputs.map((o) => pages(o.blob)));
+      for (const p of [cafe, hardware, table]) expect(p.length).toBe(1);
+      expect(Math.round(cafe[0].width)).toBe(595);
+      expect(near(cafe[0].width / cafe[0].height, ASPECT(RECEIPTS[0]), 0.05)).toBe(true);
+      expect(near(hardware[0].width / hardware[0].height, ASPECT(RECEIPTS[1]), 0.05)).toBe(true);
+      expect(near(table[0].width / table[0].height, 900 / 1200, 0.01)).toBe(true);
+      expect($('#cv-status').textContent).toContain('No document found in table.jpg');
+      expect(!!row('table.jpg').querySelector('.cv-crop-miss .cv-to-scan')).toBe(true);
+      expect(!!row('cafe.jpg').querySelector('.cv-crop-miss')).toBe(false);
+      expect(scanLoaded()).toBe(true);
+      expect(typeof W.SlopScan.crop.cut).toBe('function');
+    }, { timeout: 60000 });
+
+    it('One file: one PDF of the three; Black & white pages are PNG pictures; A4 still puts each on an A4 page', async () => {
+      setOpt(`cv-o-${T.items[0].id}-output`, 'one');
+      setOpt(`cv-o-${T.items[0].id}-look`, 'bw');
+      await T.run();
+      expect(names()).toEqual(['images.pdf']);
+      const p = await pages(T.outputs[0].blob), text = new TextDecoder('latin1').decode(new Uint8Array(await T.outputs[0].blob.arrayBuffer()));
+      expect(p.length).toBe(3);
+      expect(near(p[0].width / p[0].height, ASPECT(RECEIPTS[0]), 0.05)).toBe(true);
+      expect(text.includes('/DCTDecode')).toBe(false);
+      setOpt(`cv-o-${T.items[0].id}-page`, 'a4');
+      await T.run();
+      expect((await pages(T.outputs[0].blob)).map((s) => [Math.round(s.width), Math.round(s.height)])).toEqual([[595, 842], [595, 842], [595, 842]]);
+    }, { timeout: 60000 });
+
+    it('Adjust the crop in Slop Scan: the photo kept whole, or the selected ones, go to Slop Drive and Slop Scan opens on them', async () => {
+      row('table.jpg').querySelector('.cv-crop-miss .cv-to-scan').click();
+      await waitFor(() => opened.length === 1, { timeout: 15000 });
+      expect(opened[0]).toContain('/scan/');
+      const [one] = driveIds(opened[0]), rec = await W.SlopHub.get(one);
+      expect(rec.name).toBe('table.jpg');
+      expect(rec.blob.size).toBe(T.items[2].file.size);
+      $('.cv-bulk-allbox').click();
+      const box = $('.cv-bulk-opts');
+      box.open = true;
+      box.querySelector('.cv-to-scan').click();
+      await waitFor(() => opened.length === 2, { timeout: 15000 });
+      const ids = driveIds(opened[1]);
+      expect(ids.length).toBe(3);
+      expect((await Promise.all(ids.map((x) => W.SlopHub.get(x)))).map((r) => r.name)).toEqual(['cafe.jpg', 'hardware.png', 'table.jpg']);
+    }, { timeout: 40000 });
+  });
+
+  describe('a route ending in Images to PDF, and the assistant', () => {
+    it('PNG → JPG → PDF crops in its last step', async () => {
+      T.clear();
+      await T.addFiles([new W.File([await receiptPhoto(RECEIPTS[1])], 'hardware.png', { type: 'image/png' })]);
+      T.setTarget('to-jpg>images-to-pdf');
+      const id = T.items[0].id;
+      $(`#cv-o-${id}-s2-crop`).click();
+      expect($(`#cv-o-${id}-s2-page`).value).toBe('fit');
+      setOpt(`cv-o-${id}-s2-margin`, '0');
+      await T.run();
+      const p = await pages(T.outputs[0].blob);
+      expect(near(p[0].width / p[0].height, ASPECT(RECEIPTS[1]), 0.05)).toBe(true);
+    }, { timeout: 40000 });
+
+    it('set_target with crop; run_conversion names the photo kept whole; state says so; adjust_crop sends it to Slop Scan', async () => {
+      const C = W.SlopCmd;
+      await C.prepare();
+      const run = async (tool, args) => { const r = await C.exec('cv.ai.' + tool.replace(/_/g, '-'), args); if (!r.ok) throw new Error(tool + ': ' + r.error); return r.value; };
+      T.clear();
+      await T.addFiles(await photos());
+      await run('set_target', { to: 'pdf', options: { crop: true, page: 'fit', margin: 0, output: 'each' } });
+      const v = await run('run_conversion', {});
+      expect(v).toMatch(/No document was found in table\.jpg/);
+      expect(T.outputs.length).toBe(3);
+      const s = C.state();
+      expect(s.files.map((f) => f.documentFound)).toEqual([true, true, false]);
+      const before = opened.length;
+      expect(await run('adjust_crop', {})).toMatch(/Opened 1 photo in Slop Scan/);
+      expect(driveIds(opened[before]).length).toBe(1);
+    }, { timeout: 60000 });
+  });
+
+  describe('a phone: 390 px', () => {
+    it('the crop, the Look and Adjust the crop fit with no sideways scroll', async () => {
+      await open('../../convert/index.html?to=images-to-pdf', 390);
+      await three();
+      const id = T.items[2].id, opts = row('table.jpg').querySelector('.cv-file-opts');
+      opts.open = true;
+      $(`#cv-o-${id}-crop`).click();
+      await T.run();
+      await waitFor(() => !!row('table.jpg').querySelector('.cv-crop-miss'));
+      row('table.jpg').querySelector('.cv-file-opts').open = true;
+      expect(D.documentElement.scrollWidth <= 390).toBe(true);
+      for (const b of $$('.cv-to-scan, .cv-tool select, .cv-tool .cv-check label')) { const r = b.getBoundingClientRect(); if (r.width) expect(r.left >= 0 && r.right <= 390).toBe(true); }
+    }, { timeout: 60000 });
+  });
+  SlopTest.run({ name: 'File convert: receipts to PDF' });
+  </script>
+</body>
+</html>

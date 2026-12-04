@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shared intake: a file handed over by a browser extension</title>
+  <meta name="slop-test-limit" content="240">
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+  <script>
+    // The page is opened as the extension opens an app page: with ?handoff=<token> (kept beside the page's own parameters).
+    window.T1 = '0123456789abcdef0123456789abcdef';
+    history.replaceState(null, '', location.pathname + '?keep=1&handoff=' + window.T1 + '#here');
+  </script>
+</head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script src="../../vendor/pdf-lib/pdf-lib.min.js"></script>
+<script src="../../shared/slopui.js"></script>
+<script src="../../shared/intake/rules.js"></script>
+<script src="../../shared/intake/normalize.js"></script>
+<script src="../../shared/intake/pipeline.js"></script>
+<script src="../../shared/intake/intake.js"></script>
+<script src="../../shared/intake/sources.js"></script>
+<script>
+  // Covers: shared/intake/handoff.js, shared/intake/sources.js, pdf/js/ui/main.js, photoslop/js/io/hub.js
+  // The receiving side of the page capture extension's hand-off (HANDOFF.md "From a browser extension"): sources.js takes
+  // the token out of the address at once, SlopIntake.launch asks for the file and takes it as a launch (here a stand-in
+  // plays the extension's content script in the page's own window); a second launch asks nothing; a file posted from
+  // another frame is refused. Then the real apps: Slop PDF opened at ?tool=edit&handoff=... opens the capture in the Edit
+  // tool, and PhotoSlop opened at ?handoff=... opens the picture as its document, as the extension's two buttons do.
+  const { describe, it, expect, waitFor, sleep, run } = SlopTest;
+  /** The extension's content script, made in window w's own realm, so its messages come from w itself. */
+  const STAND_IN = `(function (token, file) {
+    addEventListener('message', function on(e) {
+      if (e.source !== window || !e.data || e.data.type !== 'handoff:ready' || e.data.token !== token) return;
+      removeEventListener('message', on);
+      window.__asked = (window.__asked || 0) + 1;
+      postMessage({ type: 'handoff:wait', token: token }, location.origin);
+      setTimeout(function () { postMessage({ type: 'handoff:file', token: token, file: file }, location.origin); }, 30);
+    });
+  })`;
+  const extension = (w, token, file) => w.eval(STAND_IN)(token, file);
+  async function pdfBytes(pages) {
+    const doc = await PDFLib.PDFDocument.create();
+    for (let i = 0; i < pages; i++) doc.addPage([400, 300]);
+    return doc.save();
+  }
+  async function pngBytes(w, h) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#2b6cb0'; g.fillRect(0, 0, w, h); g.fillStyle = '#fff'; g.fillRect(4, 4, 10, 10);
+    return new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
+  }
+  /** Opens src in the frame and, as soon as its page is there, puts the stand-in in it. */
+  async function openWith(src, token, make) {
+    const fr = document.getElementById('app');
+    fr.src = 'about:blank';
+    await waitFor(() => fr.contentWindow && fr.contentWindow.location.href === 'about:blank');
+    fr.src = src;
+    const path = new URL(src, location.href).pathname;
+    const w = await waitFor(() => { const x = fr.contentWindow; try { return x.location.pathname === path && x.document.documentElement ? x : null; } catch (e) { return null; } }, { timeout: 20000, step: 5 });
+    extension(w, token, await make(w));
+    return w;
+  }
+
+  describe('the hook in SlopIntake.launch', () => {
+    const seen = [];
+    SlopIntake.register({ id: 'app', toast: false, accept: { types: ['application/pdf', 'image/*'] }, process: async (f, ctx) => { seen.push([ctx.source, ctx.mode, f.name, f.type, f.size]); return f.name; } });
+    it('takes the token out of the address before anything else reads it, keeping the rest', () => {
+      expect(location.search).toBe('?keep=1');
+      expect(location.hash).toBe('#here');
+    });
+    it('launch asks for the file and takes it like any launch', async () => {
+      const bytes = await pdfBytes(1);
+      extension(window, window.T1, new File([bytes], 'Example page.pdf', { type: 'application/pdf' }));
+      const r = await SlopIntake.launch({ to: 'app', mode: 'new' });
+      expect(window.__asked).toBe(1);
+      expect(r.source).toBe('launch');
+      expect(r.added.length).toBe(1);
+      expect(seen).toEqual([['launch', 'new', 'Example page.pdf', 'application/pdf', bytes.length]]);
+    });
+    it('a second launch asks nothing (the token is used)', async () => {
+      let asks = 0;
+      const count = (e) => { if (e.data && e.data.type === 'handoff:ready') asks++; };
+      addEventListener('message', count);
+      const t0 = performance.now();
+      expect(await SlopIntake.launch({ to: 'app', mode: 'new' })).toBe(null);
+      await sleep(300);
+      removeEventListener('message', count);
+      expect(asks).toBe(0);
+      expect(performance.now() - t0 < 2000).toBe(true);
+    });
+    it('a file posted from another frame is refused; so is one with another token', async () => {
+      const M = await import('../../shared/intake/handoff.js');
+      const token = 'f'.repeat(32), child = document.createElement('iframe');
+      document.body.append(child);
+      const cw = child.contentWindow;
+      const fromChild = cw.eval(`(function (token, file) { parent.addEventListener('message', function (e) {
+        if (e.data && e.data.type === 'handoff:ready') { parent.postMessage({ type: 'handoff:wait', token: token }, '*'); parent.postMessage({ type: 'handoff:file', token: token, file: file }, '*'); } }); })`);
+      fromChild(token, new cw.File([await pdfBytes(1)], 'frame.pdf', { type: 'application/pdf' }));
+      const other = 'e'.repeat(32), file = new File([await pdfBytes(1)], 'other.pdf', { type: 'application/pdf' });
+      const wrong = (e) => {
+        if (e.source !== window || !e.data || e.data.type !== 'handoff:ready' || e.data.token !== token) return;
+        removeEventListener('message', wrong);
+        postMessage({ type: 'handoff:wait', token: other }, location.origin);
+        postMessage({ type: 'handoff:file', token: other, file }, location.origin);
+      };
+      addEventListener('message', wrong);
+      expect(await M.receive({ win: window, token, wait: 600, limit: 600 })).toBe(null);
+      removeEventListener('message', wrong);
+      child.remove();
+    });
+  });
+
+  describe('the apps the extension opens', () => {
+    it('Slop PDF at ?tool=edit&handoff=…: the capture opens in the Edit tool', async () => {
+      const token = '1'.repeat(32), bytes = await pdfBytes(2);
+      const w = await openWith(`../../pdf/index.html?tool=edit&handoff=${token}`, token, (x) => new x.File([bytes], 'Captured page.pdf', { type: 'application/pdf' }));
+      await waitFor(() => w.SP && w.SP.app && w.SP.engine && w.SP.engine.state.pages.length === 2, { timeout: 60000 });
+      expect(w.__asked).toBe(1);
+      expect(w.SP.app.tool).toBe('edit');
+      expect(w.location.search).toBe('?tool=edit');
+      expect(w.document.getElementById('fileName').value).toContain('Captured page');
+    }, { timeout: 90000 });
+    it('PhotoSlop at ?handoff=…: the picture opens as the document', async () => {
+      const token = '2'.repeat(32), bytes = await pngBytes(64, 48);
+      const w = await openWith(`../../photoslop/index.html?handoff=${token}`, token, (x) => new x.File([bytes], 'Captured page.png', { type: 'image/png' }));
+      await waitFor(() => w.document.body && w.document.body.classList.contains('ready'), { timeout: 60000 });
+      expect(w.__asked).toBe(1);
+      expect([w.eval('D.w'), w.eval('D.h')]).toEqual([64, 48]);
+      expect(String(w.eval('D.name'))).toContain('Captured page');
+      expect(w.location.search).toBe('');
+    }, { timeout: 90000 });
+  });
+  run({ name: 'Shared intake: hand-off from a browser extension' });
+</script>
+</body>
+</html>

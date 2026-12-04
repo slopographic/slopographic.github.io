@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Scan: a dozen receipts at once, each found; One PDF per page (a ZIP named after the photos); photos sent from another app together</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" style="width:1280px;height:860px"></iframe>
+  <script src="../harness.js"></script>
+  <script src="../../vendor/pdf-lib/pdf-lib.min.js"></script>
+  <script type="module">
+  // Covers: scan/js/io.js, scan/js/panel.js, scan/js/core/page.js, scan/js/core/detect.js, scan/js/ai-commands.js, scan/js/commands.js
+  // Covers: shared/intake/sources.js, shared/hub.js
+  // Drawn receipt photos: tests/scan/receipt-photos.js (also File convert's tests/convert/receipts.test.html).
+  import { receiptPhoto, ASPECT } from './receipt-photos.js';
+  import { readZip } from '../../shared/office/zip.js';
+  const { describe, it, expect, waitFor } = SlopTest;
+  let W, D, S, got = [];
+  const $ = (id) => D.getElementById(id);
+  const near = (a, b, tol) => Math.abs(a - b) / b < tol;
+  const pages = async (data) => (await PDFLib.PDFDocument.load(data instanceof Uint8Array ? data : new Uint8Array(await data.arrayBuffer()))).getPages().map((p) => p.getSize());
+  // twelve receipts: tilted both ways, dark and light tables, wider and thinner, two of them called receipt.jpg
+  const KINDS = Array.from({ length: 12 }, (_, i) => ({
+    name: i < 2 ? 'receipt.jpg' : `receipt-${String(i + 1).padStart(2, '0')}.jpg`, w: 600, h: 800, rw: 150 + (i % 4) * 20, rh: 560 + (i % 3) * 50,
+    deg: ((i * 5) % 23) - 11, desk: i % 3 === 2 ? 195 : 50 + (i % 4) * 15, paper: 248, seed: 3 + i,
+  }));
+  const files = () => Promise.all(KINDS.map((o) => receiptPhoto(o))).then((l) => l.map((f) => new W.File([f], f.name, { type: f.type })));
+
+  async function boot(src = '../../scan/index.html', width = 1280) {
+    const f = document.getElementById('app');
+    f.style.width = width + 'px';
+    await new Promise((res) => { f.onload = res; f.src = src; });   // the new page, not the one still there
+    await waitFor(() => f.contentWindow && f.contentWindow.SlopScan && f.contentWindow.SlopScan.app && f.contentWindow.document.getElementById('sc-make'), { timeout: 20000 });
+    W = f.contentWindow; D = W.document; S = W.SlopScan;
+    W.SlopUI.download = (blob, name) => got.push({ blob, name });
+  }
+
+  describe('Slop Scan: receipts', () => {
+    it('twelve photos at once: every receipt found, upright, and flat in its own shape', async () => {
+      await boot();
+      await W.SlopIntake.take(await files(), { to: 'scan', source: 'picker' });
+      await waitFor(() => S.pages.size() === 12, { timeout: 60000 });
+      const all = S.pages.all();
+      expect(all.map((p) => p.found)).toEqual(KINDS.map(() => true));
+      expect(all.map((p) => p.turn)).toEqual(KINDS.map(() => 0));
+      all.forEach((p, i) => { const c = S.render.render(p, 600); expect(near(c.width / c.height, ASPECT(KINDS[i]), 0.06)).toBe(true); });
+    }, { timeout: 90000 });
+
+    it('One PDF per page: a ZIP of twelve one-page PDFs, named after the photos and unique, each the receipt\'s shape', async () => {
+      expect($('sc-make-each').textContent).toBe('One PDF per page');
+      got = [];
+      $('sc-make-each').click();
+      await waitFor(() => got.length === 1, { timeout: 60000 });
+      expect(got[0].name).toMatch(/^Scan \d{4}-\d\d-\d\d \d\d\.\d\d\.zip$/);
+      const zip = await readZip(new Uint8Array(await got[0].blob.arrayBuffer())), names = [...zip.keys()];
+      expect(names).toEqual(['receipt.pdf', 'receipt (2).pdf', ...KINDS.slice(2).map((k) => k.name.replace('.jpg', '.pdf'))]);
+      for (let i = 0; i < 12; i++) {
+        const p = await pages(zip.get(names[i]));
+        expect(p.length).toBe(1);
+        expect(Math.round(p[0].width)).toBe(595);   // Auto: the receipt's own shape at A4's width
+        expect(near(p[0].width / p[0].height, ASPECT(KINDS[i]), 0.06)).toBe(true);
+      }
+    }, { timeout: 90000 });
+
+    it('the assistant saves one PDF per page to Slop Drive; Ctrl+K has the command; one page downloads as its own PDF', async () => {
+      await W.SlopCmd.prepare();
+      await waitFor(() => W.SlopCmd.get('scan.ai.export-pdf'), { timeout: 10000 });
+      expect(!!W.SlopCmd.get('scan.pdf-each')).toBe(true);
+      const put = [], real = W.SlopHub.put;
+      W.SlopHub.put = async (blob, o) => { put.push({ blob, o }); return 'id' + put.length; };
+      try {
+        const r = await W.SlopCmd.exec('scan.ai.export-pdf', { per_page: true, to: 'drive' });
+        expect(r.ok).toBe(true);
+      } finally { W.SlopHub.put = real; }
+      expect(put.length).toBe(12);
+      expect(put[1].o.name).toBe('receipt (2).pdf');
+      expect(put.every((p) => p.o.from === 'scan' && p.blob.type === 'application/pdf')).toBe(true);
+      for (const p of S.pages.all().slice(1)) S.pages.remove(p.id);
+      got = [];
+      await S.io.downloadEach();
+      expect(got[0].name).toBe('receipt.pdf');
+      expect((await pages(got[0].blob)).length).toBe(1);
+    }, { timeout: 60000 });
+
+    it('photos sent from another app together (?drive=<id>,<id>) come in as pages', async () => {
+      const a = await receiptPhoto(KINDS[3]), b = await receiptPhoto(KINDS[5]);
+      const ids = [await W.SlopHub.put(a, { name: 'lunch.jpg', from: 'convert' }), await W.SlopHub.put(b, { name: 'taxi.jpg', from: 'convert' })];
+      await boot('../../scan/index.html?drive=' + ids.join(','));
+      await waitFor(() => S.pages.size() === 2, { timeout: 30000 });
+      expect(S.pages.all().map((p) => p.name)).toEqual(['lunch.jpg', 'taxi.jpg']);
+      expect(S.pages.all().every((p) => p.found)).toBe(true);
+      expect(W.location.search).toBe('');
+    }, { timeout: 40000 });
+
+    it('a phone (390 px): One PDF per page is the first item of More, and nothing scrolls sideways', async () => {
+      await boot('../../scan/index.html', 390);
+      await W.SlopIntake.take([await receiptPhoto(KINDS[0])], { to: 'scan', source: 'picker' });
+      await waitFor(() => S.pages.size() === 1, { timeout: 30000 });
+      await waitFor(() => $('sc-more') && !$('sc-more').disabled);
+      $('sc-more').click();
+      await waitFor(() => D.querySelector('.smb-menu .smb-row'), { timeout: 5000 });
+      expect(D.querySelector('.smb-menu .smb-row').textContent).toContain('One PDF per page');
+      expect(D.documentElement.scrollWidth <= 390).toBe(true);
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Scan: receipts' });
+  </script>
+</body>
+</html>

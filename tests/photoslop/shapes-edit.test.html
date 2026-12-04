@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop shape options</title>
+  <!-- Covers: photoslop/js/tools/shape-edit.js, photoslop/js/tools/shape-layer.js, photoslop/js/ui/chrome.js, photoslop/js/tools/state.js,
+       photoslop/js/ui/color-picker.js, photoslop/css/extras.css -->
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="shape-helpers.js"></script>
+  <script>
+  const { describe, it, expect, sleep, run, waitFor } = SlopTest;
+  /** A red 200 × 100 rectangle shape layer at (100, 100), drawn with the tool. */
+  async function redBox(opts) { shapeDoc(opts); drag({ x: 100, y: 100 }, { x: 300, y: 200 }); await sleep(30); return W.activeLayer(); }
+
+  describe('PhotoSlop shape options edit the shape layer', () => {
+    it('the bar has Fill and Stroke with their own colours, width and position', async () => {
+      await bootApp();
+      shapeDoc();
+      expect(!!optEl('Shape', 'select')).toBe(true);
+      expect(!!optCheckbox('Fill')).toBe(true);
+      expect(!!optCheckbox('Stroke')).toBe(true);
+      expect(!!optEl('Fill colour', 'button')).toBe(true);
+      expect(!!optEl('Stroke colour', 'button')).toBe(true);
+      expect(!!optEl('Stroke width', 'input.opt-num')).toBe(true);
+      expect(!!optEl('Stroke position', 'select')).toBe(true);
+      expect(optEl('Fill colour', 'button').style.background).toBe('rgb(255, 0, 0)');
+      await setKind('line');   // a line is its stroke: no Fill, no Stroke switch
+      expect(!!optEl('Fill colour', 'button')).toBe(false);
+      expect(!!optEl('Stroke colour', 'button')).toBe(true);
+      // no fill colour chosen: a new shape takes the foreground
+      shapeDoc({ fillColor: null });
+      W.setColor('fg', '#123456');
+      drag({ x: 50, y: 50 }, { x: 150, y: 150 }); await sleep(30);
+      expect(W.activeLayer().shape.fillColor).toBe('#123456');
+      expect(W.T.shape.fillColor).toBe(null);   // still the foreground for the next shape
+      W.setColor('fg', '#654321');
+      drag({ x: 200, y: 50 }, { x: 300, y: 150 }); await sleep(30);
+      expect(W.activeLayer().shape.fillColor).toBe('#654321');
+    }, { timeout: 60000 });
+
+    it('each option change on an active shape layer edits it as one undo step', async () => {
+      const L = await redBox();
+      let steps = W.Hist.idx;
+      await toggleOpt('Fill');
+      expect(W.activeLayer().shape.fill).toBe(false);
+      expect(at(W.activeLayer(), 200, 150)[3]).toBe(0);
+      expect(W.Hist.idx).toBe(++steps);
+      W.undo(); steps--;
+      expect(W.activeLayer().shape.fill).toBe(true);
+      expect(optCheckbox('Fill').checked).toBe(true);   // the bar follows the layer
+      await toggleOpt('Stroke');
+      expect(W.Hist.idx).toBe(++steps);
+      expect(isColor(at(W.activeLayer(), 100, 150), '#0000ff')).toBe(true);
+      await setOpt('Stroke position', 'outside', 'select');
+      expect(W.Hist.idx).toBe(++steps);
+      expect(isColor(at(W.activeLayer(), 94, 150), '#0000ff')).toBe(true);
+      expect(isColor(at(W.activeLayer(), 102, 150), '#ff0000')).toBe(true);
+      await setOpt('Stroke width', 20);
+      expect(W.Hist.idx).toBe(++steps);
+      expect(isColor(at(W.activeLayer(), 84, 150), '#0000ff')).toBe(true);
+      await setKind('ellipse');
+      expect(W.Hist.idx).toBe(++steps);
+      expect(W.activeLayer().shape.kind).toBe('ellipse');
+      expect(at(W.activeLayer(), 100, 100)[3]).toBe(0);   // the box's corner is outside the ellipse
+      expect(W.activeLayer().id).toBe(L.id);
+      W.undo();
+      expect(W.activeLayer().shape.kind).toBe('rect');
+      expect(W.T.shape.kind).toBe('rect');
+    }, { timeout: 30000 });
+
+    it('a slider drag settles into one step', async () => {
+      await redBox({ kind: 'star', sides: 5 });
+      const steps = W.Hist.idx;
+      const range = optEl('Sides', 'input[type=range]');
+      range.focus();
+      for (const v of [6, 7, 8, 9]) { range.value = String(v); range.dispatchEvent(new win.Event('input')); await sleep(30); }
+      expect(W.activeLayer().shape.sides).toBe(9);
+      expect(W.Hist.idx).toBe(steps);
+      await sleep(500);
+      expect(W.Hist.idx).toBe(steps + 1);
+      range.blur();
+      W.undo();
+      expect(W.activeLayer().shape.sides).toBe(5);
+    }, { timeout: 30000 });
+
+    it('the colour swatches open the picker: live on the layer, one step on OK, none on Cancel', async () => {
+      await redBox({ stroke: true });
+      const steps = W.Hist.idx;
+      optEl('Fill colour', 'button').click();
+      const live = await pickInDialog('#00ff00', 'OK');
+      expect(live.shape.fillColor).toBe('#00ff00');   // shown while the picker was open
+      expect(W.activeLayer().shape.fillColor).toBe('#00ff00');
+      expect(isColor(at(W.activeLayer(), 200, 150), '#00ff00')).toBe(true);
+      expect(W.Hist.idx).toBe(steps + 1);
+      optEl('Stroke colour', 'button').click();
+      await pickInDialog('#ff00ff', 'Cancel');
+      expect(W.activeLayer().shape.strokeColor).toBe('#0000ff');
+      expect(W.T.shape.strokeColor).toBe('#0000ff');
+      expect(W.Hist.idx).toBe(steps + 1);
+      optEl('Stroke colour', 'button').click();
+      await pickInDialog('#ff00ff', 'OK');
+      expect(isColor(at(W.activeLayer(), 100, 150), '#ff00ff')).toBe(true);
+      expect(W.Hist.idx).toBe(steps + 2);
+      W.undo();
+      expect(W.activeLayer().shape.strokeColor).toBe('#0000ff');
+    }, { timeout: 30000 });
+
+    it('with no shape layer active the bar only sets the next shape (no step); selecting a shape layer loads its values', async () => {
+      shapeDoc();
+      const steps = W.Hist.idx;
+      await toggleOpt('Stroke');
+      optEl('Fill colour', 'button').click();
+      await pickInDialog('#00ffff', 'OK');
+      expect(W.Hist.idx).toBe(steps);
+      expect(W.T.shape.fillColor).toBe('#00ffff');
+      drag({ x: 100, y: 100 }, { x: 200, y: 200 }); await sleep(30);
+      const first = W.activeLayer();
+      expect(first.shape.fillColor).toBe('#00ffff'); expect(first.shape.stroke).toBe(true);
+      W.activateLayer(W.D.layers[0]);   // the background: the bar keeps its values
+      optEl('Fill colour', 'button').click();
+      await pickInDialog('#ffff00', 'OK');
+      await toggleOpt('Stroke');
+      drag({ x: 220, y: 100 }, { x: 320, y: 200 }); await sleep(30);
+      expect(W.activeLayer().shape.fillColor).toBe('#ffff00');
+      const thumb = [...win.document.querySelectorAll('.layers .layer')].find((r) => +r.dataset.id === first.id).querySelector('.lp-thumb');
+      thumb.click(); await sleep(30);
+      expect(W.D.activeId).toBe(first.id);
+      expect(W.T.shape.fillColor).toBe('#00ffff');
+      expect(W.T.shape.stroke).toBe(true);
+      expect(optCheckbox('Stroke').checked).toBe(true);
+      expect(W.Hist.idx).toBe(steps + 2);   // the two shapes; loading the bar is no step
+    }, { timeout: 30000 });
+
+    it('double-clicking a shape layer thumbnail opens its fill colour', async () => {
+      const L = await redBox();
+      W.selectTool('move');
+      const thumb = [...win.document.querySelectorAll('.layers .layer')].find((r) => +r.dataset.id === L.id).querySelector('.lp-thumb');
+      thumb.dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true }));
+      expect(W.UI.tool).toBe('shape');
+      await pickInDialog('#00ff00', 'OK');
+      expect(W.activeLayer().shape.fillColor).toBe('#00ff00');
+    }, { timeout: 30000 });
+
+    it('the Shape tool is easy to find in the toolbox, on a desktop and at phone width (390 px)', async () => {
+      const box = () => win.document.querySelector('#toolbox'), btn = () => win.document.querySelector('#toolbox .tool[data-tool="shape"]');
+      const inside = () => { const b = btn().getBoundingClientRect(), t = box().getBoundingClientRect(); return b.width > 0 && b.left >= t.left - 1 && b.right <= Math.min(t.right, win.innerWidth) + 1 && b.top >= t.top - 1 && b.bottom <= Math.min(t.bottom, win.innerHeight) + 1; };
+      expect(inside()).toBe(true);
+      expect(btn().title).toContain('(U)');
+      const f = document.getElementById('app');
+      f.style.width = '390px'; f.style.height = '844px';
+      await waitFor(() => win.innerWidth === 390, { timeout: 5000 });
+      await sleep(300);
+      expect(box().scrollLeft).toBe(0);
+      expect(inside()).toBe(true);   // seen without scrolling the tool strip
+      btn().click();
+      expect(W.UI.tool).toBe('shape');
+      f.style.width = '1280px'; f.style.height = '760px';
+      await sleep(200);
+    }, { timeout: 30000 });
+  });
+  run({ name: 'PhotoSlop shape options' });
+  </script>
+</body>
+</html>

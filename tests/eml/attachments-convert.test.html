@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop EML: convert attachments (Convert…, Save as PDF, all as PDF, across messages)</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="../../shared/commands/args.js"></script>
+  <script src="eml.helpers.js"></script>
+  <script>
+  // Covers: eml/js/att-convert.js, eml/js/actions.js, eml/js/side.js, eml/js/commands.js, eml/js/ai-commands.js, eml/js/batch.js
+  // Covers: shared/frame/panel.js, shared/frame/frame.css, shared/convert/dialog.js, shared/convert/provided.js
+  const { describe, it, expect, waitFor } = SlopTest;
+  const f = document.getElementById('app');
+  const W = () => f.contentWindow;
+  const D = () => f.contentDocument;
+  const b64 = (bytes) => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return (btoa(s).match(/.{1,76}/g) || []).join('\r\n'); };
+  async function png() {
+    const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+    const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 40, 30); g.fillStyle = '#33c'; g.fillRect(10, 5, 20, 20);
+    return new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
+  }
+  /** A message with these attachments ([name, type, bytes]). */
+  function eml(subject, date, atts) {
+    const part = ([name, type, bytes]) => '--BND\r\nContent-Type: ' + type + '; name="' + name + '"\r\nContent-Transfer-Encoding: base64\r\n' +
+      'Content-Disposition: attachment; filename="' + name + '"\r\n\r\n' + b64(bytes) + '\r\n';
+    return 'From: a@example.com\r\nTo: b@example.com\r\nSubject: ' + subject + '\r\nDate: ' + date + '\r\nMIME-Version: 1.0\r\n' +
+      'Content-Type: multipart/mixed; boundary="BND"\r\n\r\n--BND\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n' + atts.map(part).join('') + '--BND--\r\n';
+  }
+  const enc = (s) => new TextEncoder().encode(s);
+  let PNG, saved, toasts;
+  const mixed = () => [['photo.png', 'image/png', PNG], ['notes.txt', 'text/plain', enc('Hive notes\nAll colonies are well.\n')],
+    ['data.bin', 'application/octet-stream', new Uint8Array([1, 2, 3, 4])], ['scan.pdf', 'application/pdf', enc('%PDF-1.4\n%%EOF\n')]];
+  const convertRequests = () => W().performance.getEntriesByType('resource').map((e) => e.name).filter((n) => /\/shared\/convert\/|\/convert\/js\/|\/eml\/js\/att-convert\.js/.test(n));
+  const rows = () => [...D().querySelectorAll('#em-side .sf-item')];
+  const closeDialogs = () => { for (const x of D().querySelectorAll('.sl-cvt-dlg .sui-x')) x.click(); };
+
+  async function load(width) {
+    f.style.width = (width || 1280) + 'px';
+    f.src = '../../eml/index.html';
+    await new Promise((r) => (f.onload = r));
+    await waitFor(() => W().EmlApp && W().SlopZip && W().EmlActions && W().SlopCmd, { timeout: 20000 });
+    PNG = PNG || await png();
+    saved = EH.capture(W());
+    toasts = [];
+    const toast = W().SlopUI.toast;
+    W().SlopUI.toast = (m, ...rest) => { toasts.push(String(m)); return toast.call(W().SlopUI, m, ...rest); };
+  }
+  const open = (name, text) => W().EmlApp.openFile(new (W().File)([text], name, { type: 'message/rfc822' }));
+  async function pick(rowIndex, label) {
+    rows()[rowIndex].querySelectorAll('.sf-item-acts .sf-btn')[2].click();
+    await waitFor(() => D().querySelector('.smb-menu[role="menu"]'), { timeout: 3000 });
+    const row = [...D().querySelectorAll('.smb-menu[role="menu"] .smb-row')].find((r) => r.querySelector('.smb-lbl').textContent === label);
+    if (!row) throw new Error('No menu item ' + label);
+    row.click();
+  }
+  const dlgNames = () => [...D().querySelectorAll('.sl-cvt-dlg .cv-file-name')].map((n) => n.textContent);
+  const zipNames = async (blob) => (await W().SlopZip.unzip(blob)).map((e) => e.name);
+  const isPdf = async (bytes) => { const u = new Uint8Array(bytes); return String.fromCharCode(...u.subarray(0, 5)) === '%PDF-' && (await EH.readPdf(u)).n >= 1; };
+
+  describe('Slop EML: convert attachments', () => {
+    it('nothing of the converter loads when the viewer opens a message, only when a convert action is used', async () => {
+      await load();
+      await open('mixed.eml', eml('Mixed', 'Mon, 5 Jan 2026 10:00:00 +0000', mixed()));
+      await waitFor(() => rows().length === 4, { timeout: 8000 });
+      expect(convertRequests()).toEqual([]);
+      expect(!!W().SlopConvert).toBe(false);
+      // the Convert ▾ menu offers Save as PDF only where the catalog makes one (not for the PDF or the .bin)
+      const labels = async (i) => { rows()[i].querySelectorAll('.sf-item-acts .sf-btn')[2].click(); await waitFor(() => D().querySelector('.smb-menu[role="menu"]'), { timeout: 3000 });
+        const l = [...D().querySelectorAll('.smb-menu[role="menu"] .smb-lbl')].map((n) => n.textContent); D().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return l; };
+      expect(await labels(0)).toEqual(['Convert…', 'Save as PDF']);
+      expect(await labels(3)).toEqual(['Convert…']);
+      expect(convertRequests()).toEqual([]);
+    }, { timeout: 30000 });
+
+    it('Convert… on one attachment opens the Convert dialog with that file', async () => {
+      await pick(1, 'Convert…');
+      await waitFor(() => D().querySelector('.sl-cvt-dlg .cv-to'), { timeout: 20000 });
+      expect(convertRequests().length > 0).toBe(true);
+      expect(dlgNames()).toEqual(['notes.txt']);
+      expect(D().querySelectorAll('.sl-cvt-dlg').length).toBe(1);
+      closeDialogs();
+    }, { timeout: 30000 });
+
+    it('Save as PDF of a picture downloads a real PDF named after it', async () => {
+      saved.length = 0;
+      await pick(0, 'Save as PDF');
+      await waitFor(() => saved.length === 1, { timeout: 20000 });
+      expect(saved[0].name).toBe('photo.pdf');
+      expect(await isPdf(await saved[0].blob.arrayBuffer())).toBe(true);
+      expect((await W().PDFLib.PDFDocument.load(await saved[0].blob.arrayBuffer())).getPageCount()).toBe(1);
+    }, { timeout: 30000 });
+
+    it('All as PDF: a ZIP of the PDFs, and the toast names the attachments that could not be converted', async () => {
+      saved.length = 0; toasts.length = 0;
+      D().getElementById('em-atts-pdf').click();
+      await waitFor(() => saved.length === 1, { timeout: 40000 });
+      expect(saved[0].name).toBe('mixed attachments PDF.zip');
+      const entries = await W().SlopZip.unzip(saved[0].blob);
+      expect(entries.map((e) => e.name)).toEqual(['photo.pdf', 'notes.pdf']);
+      for (const e of entries) expect(await isPdf(e.bytes)).toBe(true);
+      const said = toasts.join(' | ');
+      expect(said).toContain('data.bin');
+      expect(said).toContain('scan.pdf');
+    }, { timeout: 60000 });
+
+    it('check boxes choose attachments: Convert selected opens the dialog with those, and the header Convert… is offered them', async () => {
+      const boxes = () => rows().map((r) => r.querySelector('.sf-item-check'));
+      expect(boxes().every(Boolean)).toBe(true);
+      boxes()[0].click(); boxes()[2].click();
+      await waitFor(() => /\(2\)/.test(D().getElementById('em-atts-convert').textContent), { timeout: 3000 });
+      expect(D().getElementById('em-atts-convert').textContent).toBe('Convert selected (2)…');
+      const offers = [];
+      W().dispatchEvent(new (W().CustomEvent)('slop:convert-files', { detail: { provide: (x) => offers.push(x) } }));
+      const given = await offers[0]();
+      expect(given.map((x) => x.name)).toEqual(['photo.png', 'data.bin']);
+      D().getElementById('em-atts-convert').click();
+      await waitFor(() => D().querySelector('.sl-cvt-dlg .cv-to'), { timeout: 20000 });
+      expect(dlgNames()).toEqual(['photo.png', 'data.bin']);
+      closeDialogs();
+    }, { timeout: 40000 });
+
+    it('across messages: the ticked messages’ attachments keep distinct names, in the dialog and in the PDF ZIP', async () => {
+      await load();
+      await open('one.eml', eml('One', 'Mon, 5 Jan 2026 10:00:00 +0000', [['photo.png', 'image/png', PNG], ['scan.pdf', 'application/pdf', enc('%PDF-1.4\n')]]));
+      await open('two.eml', eml('Two', 'Tue, 6 Jan 2026 10:00:00 +0000', [['photo.png', 'image/png', PNG]]));
+      W().EmlApp.checkAll(true);
+      await waitFor(() => D().getElementById('em-p-atts-pdf'), { timeout: 5000 });
+      D().getElementById('em-p-atts-pdf').click();
+      await waitFor(() => saved.length === 1, { timeout: 40000 });
+      expect(saved[0].name).toBe('2 messages attachments PDF.zip');
+      const names = await zipNames(saved[0].blob);
+      expect(names.length).toBe(2);
+      expect(new Set(names).size).toBe(2);
+      expect(names.every((n) => /^2026-01-0[56] (One|Two)\/photo\.pdf$/.test(n))).toBe(true);
+      expect(toasts.join(' ')).toContain('scan.pdf');
+      const m = await W().eval('import(new URL("js/att-convert.js", location.href).href)');
+      expect(m.entries(W().EmlApp.checkedDocs(), null).map((e) => e.name).sort()).toEqual(['photo (2).png', 'photo.png', 'scan.pdf']);
+      D().getElementById('em-p-atts-convert').click();
+      await waitFor(() => D().querySelector('.sl-cvt-dlg .cv-to'), { timeout: 20000 });
+      expect(dlgNames().sort()).toEqual(['photo (2).png', 'photo.png', 'scan.pdf']);
+      closeDialogs();
+    }, { timeout: 60000 });
+
+    it('the commands: Convert attachments… and Save attachments as PDF, and the assistant’s attachments_to_pdf', async () => {
+      const C = W().SlopCmd;
+      expect(!!C.get('eml.attconvert')).toBe(true);
+      expect(!!C.get('eml.attpdf')).toBe(true);
+      await C.prepare();
+      saved.length = 0;
+      const r = await C.exec('eml.ai.attachments-to-pdf', { scope: 'checked', to: 'download' });
+      expect(r.ok).toBe(true);
+      expect(r.value).toContain('scan.pdf');
+      expect(saved[0].name).toBe('2 messages attachments PDF.zip');
+      const c = await C.exec('eml.ai.convert-attachments', { message: 'two' });
+      expect(c.ok).toBe(true);
+      expect(c.value).toContain('photo.png');
+      closeDialogs();
+    }, { timeout: 60000 });
+
+    it('at 390 px nothing scrolls sideways and the attachment actions are in reach', async () => {
+      await load(390);
+      await open('mixed.eml', eml('Mixed', 'Mon, 5 Jan 2026 10:00:00 +0000', mixed()));
+      await waitFor(() => rows().length === 4, { timeout: 8000 });
+      if (W().EmlView.frame && W().EmlView.frame.openSheet) W().EmlView.frame.openSheet();
+      await new Promise((r) => setTimeout(r, 400));
+      expect(D().documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      for (const el of [D().getElementById('em-atts-convert'), D().getElementById('em-atts-pdf'), rows()[0].querySelectorAll('.sf-item-acts .sf-btn')[2], rows()[0].querySelector('.sf-item-check')]) {
+        el.scrollIntoView({ block: 'center' });
+        const r = el.getBoundingClientRect();
+        expect(r.width > 0 && r.left >= 0 && r.right <= 390).toBe(true);
+      }
+      expect(D().documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    }, { timeout: 30000 });
+  });
+  SlopTest.run({ name: 'EML: convert attachments' });
+  </script>
+</body>
+</html>
