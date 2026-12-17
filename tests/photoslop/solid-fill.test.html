@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop solid colour layers and outlines</title>
+  <!-- Covers: photoslop/js/layers/fill-layer.js, photoslop/js/ui/panels.js, photoslop/js/ui/menus.js, photoslop/js/ui/layer-style.js,
+       photoslop/js/core/size.js, photoslop/js/core/ops.js, photoslop/js/io/files.js, photoslop/js/io/isolate.js, photoslop/js/tools/select.js,
+       photoslop/js/tools/transform.js, photoslop/js/app/ai-draw.js -->
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="shape-helpers.js"></script>
+  <script>
+  const { describe, it, expect, sleep, run, waitFor, pixel } = SlopTest;
+  const footBtn = (label) => win.document.querySelector(`.lp-foot button[aria-label="${label}"]`);
+  /** A button of the open Layer Style dialog, by its text. */
+  const lsButton = (label) => [...win.document.querySelectorAll('.ls-dialog .sui-foot button')].find((b) => b.textContent.trim() === label);
+  const rowOf = (id) => [...win.document.querySelectorAll('.layers .layer')].find((r) => +r.dataset.id === id);
+  /** Every corner of a layer's canvas is the colour, and the canvas covers the document. */
+  function covers(L, hex) {
+    expect(L.x).toBe(0); expect(L.y).toBe(0);
+    expect(L.canvas.width).toBe(W.D.w); expect(L.canvas.height).toBe(W.D.h);
+    for (const [x, y] of [[0, 0], [W.D.w - 1, 0], [0, W.D.h - 1], [W.D.w - 1, W.D.h - 1]]) expect(isColor(pixel(L.canvas, x, y), hex)).toBe(true);
+  }
+  function plainDoc() { W.newDocTab(300, 200, '#ffffff', 'Fill'); W.actualPixels(); W.selectTool('move'); }
+
+  describe('PhotoSlop solid colour layers', () => {
+    it('the Layers panel button makes a solid colour layer and asks for its colour', async () => {
+      await bootApp();
+      plainDoc();
+      const n = W.D.layers.length, steps = W.Hist.idx;
+      footBtn('New solid colour layer').click();
+      await pickInDialog('#3366cc', 'OK');
+      expect(W.D.layers.length).toBe(n + 1);
+      const L = W.activeLayer();
+      expect(L.fill).toEqual({ type: 'solid', color: '#3366cc' });
+      expect(L.name).toBe('Color Fill 1');
+      covers(L, '#3366cc');
+      expect(W.Hist.idx).toBe(steps + 1);
+      footBtn('New solid colour layer').click();
+      await pickInDialog('#000000', 'Cancel');
+      expect(W.D.layers.length).toBe(n + 1);
+      expect(W.Hist.idx).toBe(steps + 1);
+    }, { timeout: 60000 });
+
+    it('Layer ▸ New Fill Layer ▸ Solid Color… makes the same editable layer', async () => {
+      plainDoc();
+      const item = W.eval(`MENUS.find((m) => m[0] === 'Layer')[1].find((i) => i && i.k === 'new_fill_layer').sub.find((i) => i.k === 'solid_color_foreground')`);
+      expect(item.label).toBe('Solid Color…');
+      item.act();
+      await pickInDialog('#00aa00', 'OK');
+      expect(W.activeLayer().fill.color).toBe('#00aa00');
+    }, { timeout: 30000 });
+
+    it('double-clicking its thumbnail changes the colour: one step on OK, none on Cancel', async () => {
+      plainDoc();
+      await W.newSolidLayer('#ff0000');
+      const L = W.activeLayer(), steps = W.Hist.idx;
+      const dbl = () => rowOf(L.id).querySelector('.lp-thumb').dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true }));
+      dbl();
+      const live = await pickInDialog('#ff8800', 'OK');
+      expect(live.fill.color).toBe('#ff8800');   // the document follows the picker
+      covers(W.activeLayer(), '#ff8800');
+      expect(W.Hist.idx).toBe(steps + 1);
+      dbl();
+      await pickInDialog('#0000ff', 'Cancel');
+      covers(W.activeLayer(), '#ff8800');
+      expect(W.Hist.idx).toBe(steps + 1);
+      W.undo();
+      expect(W.activeLayer().fill.color).toBe('#ff0000');
+      covers(W.activeLayer(), '#ff0000');
+    }, { timeout: 30000 });
+
+    it('it covers the document again after Canvas Size, crop, Image Size and rotate', async () => {
+      plainDoc();
+      await W.newSolidLayer('#336699');
+      const id = W.activeLayer().id, L = () => W.D.layers.find((l) => l.id === id);
+      W.resizeCanvas(500, 400, 50, 50);
+      covers(L(), '#336699');
+      W.cropTo({ x: 10, y: 20, w: 120, h: 90 }, true);
+      covers(L(), '#336699');
+      W.imageSize(240, 180);
+      covers(L(), '#336699');
+      W.transformCanvas('cw');
+      expect(W.D.w).toBe(180);
+      covers(L(), '#336699');
+      expect(L().fill.color).toBe('#336699');
+      W.undo();
+      expect(W.D.w).toBe(240);
+      covers(L(), '#336699');
+    }, { timeout: 30000 });
+
+    it('it survives duplicate, autosave and PSD; painting rasterizes it', async () => {
+      plainDoc();
+      await W.newSolidLayer('#abcdef');
+      W.duplicateLayer();
+      expect(W.activeLayer().fill.color).toBe('#abcdef');
+      const i = W.layerIndex(W.activeLayer().id);
+      await W.autosave();
+      const saved = await W.idbDo('readonly', (st) => st.get('doc:' + W.CUR.id));
+      expect((await W.docFromSaved(saved))[i].fill.color).toBe('#abcdef');
+      const psd = await W.readPSD(W.writePSD());
+      expect(psd.layers[i].fill.color).toBe('#abcdef');
+      W.editableLayer(true);
+      expect(!!W.activeLayer().fill).toBe(false);
+    }, { timeout: 30000 });
+  });
+
+  describe('PhotoSlop outlines', () => {
+    /** A document with a black 100 × 60 square on its own layer at (100, 70). */
+    function squareDoc() {
+      plainDoc(); W.setColor('fg', '#ff0000');
+      const c = W.mkCanvas(300, 200), g = W.cx(c); g.fillStyle = '#000000'; g.fillRect(100, 70, 100, 60);
+      W.addLayer({ name: 'Square', canvas: c }, 'Square');
+      return W.activeLayer();
+    }
+    it('Outline… in the fx menu gives a layer the Stroke style: it renders and exports', async () => {
+      const L = squareDoc(), steps = W.Hist.idx;
+      footBtn('Layer style').click();
+      const row = [...win.document.querySelectorAll('.menu .menu-row')].find((r) => r.textContent.includes('Outline…'));
+      expect(!!row).toBe(true);
+      row.click();
+      await waitFor(() => win.document.querySelector('.ls-dialog'), { timeout: 3000 });
+      const sec = win.document.querySelector('.ls-item.on');
+      expect(sec.dataset.section).toBe('stroke');
+      expect(!!sec.querySelector('.ls-dot.on')).toBe(true);   // switched on already
+      expect(isColor(flatAt(98, 100), '#ff0000')).toBe(true);   // the preview is on the document
+      lsButton('OK').click();
+      await waitFor(() => !win.document.querySelector('.ls-dialog'), { timeout: 3000 });
+      const fx = W.activeLayer().fx;
+      expect(fx.length).toBe(1); expect(fx[0].type).toBe('stroke'); expect(fx[0].on).toBe(true);
+      expect(W.Hist.idx).toBe(steps + 1);
+      expect(isColor(flatAt(98, 100), '#ff0000')).toBe(true);
+      expect(isColor(flatAt(150, 100), '#000000')).toBe(true);
+      expect(isColor(flatAt(90, 100), '#ffffff')).toBe(true);
+      const out = await W.renderExport('image/png', 1, null);
+      expect(isColor(pixel(out, 98, 100), '#ff0000')).toBe(true);
+      // Cancel takes a new outline away again
+      const L2 = squareDoc();
+      W.outlineLayer();
+      await waitFor(() => win.document.querySelector('.ls-dialog'), { timeout: 3000 });
+      lsButton('Cancel').click();
+      await waitFor(() => !win.document.querySelector('.ls-dialog'), { timeout: 3000 });
+      expect(!!W.activeLayer().fx).toBe(false);
+      expect(isColor(flatAt(98, 100), '#ffffff')).toBe(true);
+      expect(L2.id === L.id).toBe(false);
+    }, { timeout: 30000 });
+
+    it('Outline… on a shape layer turns its own stroke on, as one step; the Layer menu has it too', async () => {
+      shapeDoc({ stroke: false });
+      drag({ x: 100, y: 100 }, { x: 300, y: 200 }); await sleep(30);
+      W.selectTool('move');
+      const steps = W.Hist.idx;
+      W.outlineLayer();
+      expect(W.activeLayer().shape.stroke).toBe(true);
+      expect(W.Hist.idx).toBe(steps + 1);
+      expect(W.UI.tool).toBe('shape');
+      expect(isColor(at(W.activeLayer(), 100, 150), '#0000ff')).toBe(true);
+      const sub = W.eval(`MENUS.find((m) => m[0] === 'Layer')[1].find((i) => i && i.k === 'layer_style').sub`);
+      expect(sub.some((i) => i && i.label === 'Outline…')).toBe(true);
+    }, { timeout: 30000 });
+  });
+  run({ name: 'PhotoSlop solid colour layers and outlines' });
+  </script>
+</body>
+</html>

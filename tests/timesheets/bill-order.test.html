@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Timesheets Bill: "done" only after the billed time has left the form; a slower, older repaint cannot bring it back</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1100px; height: 800px; border: 0; }</style>
+</head>
+<body>
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: timesheets/js/ui/bill.js
+  // The reads behind a repaint are slowed down on purpose (as a busy browser does, for example while the offline worker
+  // fills its cache): the order of what Bill shows must not depend on how fast storage answers.
+  const { describe, it, expect, waitFor, sleep, run } = SlopTest;
+  let W, D, ada, real;
+  const $ = (id) => D.getElementById(id);
+  const S = () => W.SlopData;
+  const E = () => W.SlopTimesheets.entries;
+  const boxes = () => D.querySelectorAll('#bRows input[type=checkbox]').length;
+  async function boot(hash = '') {
+    const f = document.getElementById('app');
+    f.src = '../../timesheets/index.html' + hash;
+    await waitFor(() => f.contentWindow && f.contentWindow.SlopTimesheets && f.contentWindow.SlopTimesheets.app && f.contentWindow.SlopTimesheets.app.booted, { timeout: 20000 });
+    W = f.contentWindow; D = W.document;
+  }
+  async function twoEntries(what) {
+    for (const [description, minutes] of [[what + ' one', 60], [what + ' two', 30]]) {
+      const r = await S().store.put('timeEntries', { date: S().ledger.today(), customerId: ada.id, description, minutes, rate: 6000, currency: 'USD', billable: true });
+      expect(r.ok).toBe(true);
+    }
+  }
+  async function openBill() {
+    W.SlopTimesheets.app.go('');
+    await waitFor(() => !$('view-list').hidden);
+    W.SlopTimesheets.app.go(`bill/${ada.id}`);
+    await waitFor(() => !$('view-bill').hidden && D.querySelectorAll('#bRows input:checked').length === 2);
+  }
+
+  describe('Slop Timesheets Bill, repaint order', () => {
+    it('starts with fresh data and one customer', async () => {
+      await boot();
+      await S().store.erase(); await S().store.ready();
+      ada = (await S().store.put('customers', { name: 'Ada Ltd', stage: 'customer' })).value;
+      await boot('#list');
+      real = E().rows;
+    });
+    it('the note that the invoice is made shows only after the billed time has left the form', async () => {
+      await twoEntries('Design');
+      await openBill();
+      E().rows = async () => { const r = await real(); await sleep(300); return r; };
+      try {
+        $('bMake').click();
+        await waitFor(() => !$('bDone').hidden);
+        expect($('bNone').hidden).toBe(false);
+        expect(boxes()).toBe(0);
+      } finally { E().rows = real; }
+      expect((await S().store.list('timeEntries')).value.every((e) => !!e.invoiceId)).toBe(true);
+    });
+    it('a slower repaint that started before Bill does not paint the billed time back', async () => {
+      await twoEntries('Copy');
+      await openBill();
+      const before = await real();
+      let first = true;
+      E().rows = async () => { if (!first) return real(); first = false; await sleep(400); return before; };
+      try {
+        W.SlopTimesheets.views.bill.refresh();   // a redraw after some store change, its reads still on the way
+        $('bMake').click();
+        await waitFor(() => !$('bDone').hidden);
+        await sleep(600);   // the older repaint has answered by now
+        expect(first).toBe(false);
+        expect($('bNone').hidden).toBe(false);
+        expect(boxes()).toBe(0);
+        expect($('bDone').hidden).toBe(false);
+      } finally { E().rows = real; }
+    });
+  });
+  run();
+  </script>
+</body>
+</html>
