@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Shrink: the page, the plan, shrinking with the browser's codecs and the video engine</title>
+  <!-- Covers: shrink/index.html, shrink/css/shrink.css, shrink/css/panel.css, shrink/i18n/index.js, shrink/js/app/main.js, shrink/js/app/layout.js,
+       shrink/js/app/view.js, shrink/js/app/settings.js, shrink/js/app/save.js, shrink/js/app/sample.js, shrink/js/app/words.js,
+       shrink/js/media/source.js, shrink/js/engine/codecs.js, shrink/js/engine/audio.js, shrink/js/engine/video.js, shrink/js/engine/browser.js,
+       shrink/js/engine/ffmpeg.js, shrink/js/engine/run.js, shrink/js/commands.js, shrink/js/ai-commands.js, convert/js/core/ffmpeg-engine.js -->
+  <style>body { margin: 0; background: #111; }</style>
+</head>
+<body>
+<script src="../harness.js"></script>
+<script src="frame.js"></script>
+<script>
+const { describe, it, expect } = SlopTest;
+const { open, sample, take, shrink, engine, key, head, panelText, visible, q, qa, W, S, sleep, waitFor } = SKT;
+const LONG = { timeout: 180000 };
+
+describe('Slop Shrink: the page', () => {
+  it('1280 px: the header leads with the home link and Open; the settings, the plan and Shrink are in the right panel', async () => {
+    await open(1280);
+    expect(q('#sk-bar .sab-name').textContent).toBe('Slop Shrink');
+    expect(q('#sk-bar .sab-brand > a.brand').getAttribute('href')).toBe('../');
+    expect(q('#sk-bar [data-id="open"]').getAttribute('aria-label')).toBe('Open video…');
+    const panel = q('#sk-panel').getBoundingClientRect(), view = q('#sk-view').getBoundingClientRect();
+    expect(panel.left).toBeGreaterThan(view.right - 1);
+    const heads = qa('#sk-panel .sf-h').map((h) => h.textContent);
+    expect(heads.join('|')).toBe('Size goal|Picture|Sound|File|Plan');
+    const run = q('#sk-run');
+    expect(q('#sk-panel').contains(run) && visible(run)).toBe(true);
+    expect(run.textContent).toBe('Shrink to 10 MB');
+    expect(run.disabled).toBe(true);
+    expect(qa('.sk-card').length).toBe(3);
+    expect(visible(q('#sk-drop button'))).toBe(true);
+    expect(q('#sk-list').hidden || !visible(q('#sk-list'))).toBe(true);
+  }, { timeout: 40000 });
+
+  it('390 px: no sideways scroll, Shrink shows in the closed sheet, Shrink settings opens it', async () => {
+    await open(390);
+    const d = SKT.D().documentElement;
+    expect(d.scrollWidth).toBeLessThanOrEqual(d.clientWidth);
+    await waitFor(() => visible(q('#sk-run')));
+    expect(q('#sk-run').getBoundingClientRect().bottom).toBeLessThanOrEqual(801);
+    q('#sk-panel-open').click();
+    await waitFor(() => visible(q('#sk-goal')));
+    expect(qa('#sk-goal button').every((b) => b.getBoundingClientRect().right <= 391)).toBe(true);
+  }, { timeout: 40000 });
+
+  it('a goal: the buttons, its note and the main button follow; Custom takes a size; Undo takes each change back; kept on reload', async () => {
+    await open(1280);
+    q('#sk-goal [data-v="25"]').click();
+    expect(q('#sk-goal [data-v="25"]').getAttribute('aria-pressed')).toBe('true');
+    expect(q('#sk-goal-note').textContent).toMatch(/Gmail/);
+    expect(q('#sk-run').textContent).toBe('Shrink to 25 MB');
+    q('#sk-goal [data-v="custom"]').click();
+    expect(q('#sk-custom-row').hidden).toBe(false);
+    const f = q('#sk-custom');
+    f.value = '7.5'; f.dispatchEvent(new (W().Event)('input', { bubbles: true })); f.dispatchEvent(new (W().Event)('change', { bubbles: true }));
+    expect(q('#sk-run').textContent).toBe('Shrink to 7.5 MB');
+    SKT.D().activeElement.blur();   // in the field, Ctrl+Z is the field's own undo
+    key('z', { ctrlKey: true });
+    expect(S().settings.get().target).toBe('custom');
+    expect(S().settings.get().custom).toBe(15);
+    S().app.undo();
+    expect(S().settings.get().target).toBe('25');
+    await open(1280, { keep: true });
+    expect(q('#sk-goal [data-v="25"]').getAttribute('aria-pressed')).toBe('true');
+    await open(1280, { query: '?goal=50' });
+    expect(q('#sk-run').textContent).toBe('Shrink to 50 MB');
+  }, { timeout: 60000 });
+});
+
+describe('Slop Shrink: a video in, the plan', () => {
+  it('a video opens: its facts, the plan in the panel, the engine worked out; too short a goal says so', async () => {
+    await open(1280);
+    const it = await take([await sample()]);
+    expect(it.name).toBe('Sample night drive.mp4');
+    expect(it.info.width).toBe(320); expect(it.info.height).toBe(240);
+    expect(Math.abs(it.info.duration - 2)).toBeLessThan(0.2);
+    expect(q('#sk-facts').textContent).toMatch(/320 × 240 · 15 fps/);
+    expect(panelText()).toMatch(/Expected size\s*about/);
+    expect(['browser', 'ffmpeg']).toContain(await engine());
+    expect(S().codecs.avcCodecs(1920, 1080, 30)[0]).toBe('avc1.640028');
+    expect(S().codecs.avcCodecs(2560, 1440, 30)[0]).toBe('avc1.640032');
+    expect(q('#sk-run').disabled).toBe(false);
+    it.info.duration = 3600; S().settings.set({ target: '8' });
+    expect(panelText()).toMatch(/8 MB is too small for 1:00:00 of video: it needs at least/);
+    expect(q('#sk-run').disabled).toBe(true);
+  }, LONG);
+
+  it('two videos: the list shows, Shrink names both; removing one can be undone, back in its place', async () => {
+    await open(1280);
+    await take([await sample({ seconds: 1 }), new File([await (await sample({ seconds: 1 })).arrayBuffer()], 'second.mp4', { type: 'video/mp4' })]);
+    const st = S().app.state();
+    expect(st.items.length).toBe(2);
+    expect(visible(q('#sk-list'))).toBe(true);
+    expect(q('#sk-run').textContent).toBe('Shrink 2 videos to 10 MB');
+    const first = st.items[0];
+    q('#sk-rows .sk-row-del').click();
+    expect(st.items.length).toBe(1);
+    expect(q('.sui-toast').textContent).toMatch(/Removed Sample night drive\.mp4\. Undo/);
+    q('.sui-toast .sui-toast-act').click();
+    expect(st.items[0]).toBe(first);
+    q('#sk-rows .sk-row-open').dispatchEvent(new (W().MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
+    await waitFor(() => q('.sui-menu'));
+    expect(q('.sui-menu').textContent).toMatch(/Shrink this video/);
+    key('Escape');
+  }, LONG);
+});
+
+describe('Slop Shrink: shrinking', () => {
+  it('with the browser\'s codecs: WebM to a goal below the sample, a real file that fits, at the frame rate asked for', async () => {
+    await open(1280);
+    if (!(await S().codecs.videoOut('webm', 320, 240, 10, 300))) { console.warn('skipped: no VP9 or VP8 encoder in this browser'); return; }
+    const it = await take([await sample({ seconds: 3, width: 640, height: 360, fps: 30, kbps: 4000 })]);
+    const goal = Math.round(it.info.size * 0.35 / 1e4) / 100;
+    await shrink({ target: 'custom', custom: goal, format: 'webm', fps: '15', engine: 'browser' });
+    const r = it.result;
+    expect(!!r).toBe(true);
+    expect(r.engine).toBe('browser');
+    expect(r.blob.size).toBeLessThanOrEqual(goal * 1e6);
+    expect([...(await head(r.blob, 4))]).toEqual([0x1a, 0x45, 0xdf, 0xa3]);
+    expect(r.name).toBe(`Sample night drive-${goal}mb.webm`);
+    const back = await S().source.open(new File([r.blob], r.name, { type: 'video/webm' }));
+    expect(Math.abs(back.src.video.samples.length - 45)).toBeLessThanOrEqual(2);
+    expect(back.width % 2 + back.height % 2).toBe(0);
+    expect(back.width).toBeLessThanOrEqual(640);
+    expect(q('#sk-result .sk-fits').textContent).toBe(`Fits ${goal} MB`);
+    expect(q('#sk-compare').hidden).toBe(false);
+    expect(q('#sk-download').textContent).toBe('Download');
+    S().settings.set({ target: '50' });
+    expect(q('#sk-run').textContent).toBe('Shrink again to 50 MB');
+    expect(q('#sk-result').textContent).toMatch(/Shrink again for the new settings/);
+  }, LONG);
+
+  it('MP4 with whichever engine this browser gets: H.264 in an MP4 under the goal, then Download names it', async () => {
+    await open(1280);
+    const it = await take([await sample({ seconds: 2 })]);
+    const goal = Math.max(0.2, Math.round(it.info.size * 0.5 / 1e4) / 100);
+    await shrink({ target: 'custom', custom: goal, format: 'mp4' });
+    const r = it.result;
+    expect(!!r).toBe(true);
+    expect(String.fromCharCode(...(await head(r.blob, 8)).slice(4))).toBe('ftyp');
+    expect(r.blob.size).toBeLessThanOrEqual(goal * 1e6);
+    const back = await S().source.open(new File([r.blob], r.name, { type: 'video/mp4' }));
+    expect(back.video.label).toBe('H.264');
+    let saved = null;
+    W().SlopUI.download = (blob, name) => { saved = { blob, name }; };
+    q('#sk-download').click();
+    await waitFor(() => saved);
+    expect(saved.name).toBe(`Sample night drive-${goal}mb.mp4`);
+  }, { timeout: 300000 });
+
+  it('Cancel stops it at once, says nothing was saved, and leaves no result', async () => {
+    await open(1280);
+    const it = await take([await sample({ seconds: 6, width: 640, height: 360, fps: 30 })]);
+    const fast = !!(await S().codecs.videoOut('webm', 640, 360, 30, 500));
+    S().settings.set(fast ? { target: 'custom', custom: 0.5, format: 'webm', engine: 'browser' } : { target: 'custom', custom: 0.5, engine: 'ffmpeg' });
+    const p = S().app.run();
+    await waitFor(() => S().app.state().busy);
+    await waitFor(() => !q('#sk-progress').hidden);
+    expect(q('#sk-cancel').textContent).toBe('Cancel');
+    key('Escape');
+    await p;
+    expect(it.result).toBe(null);
+    expect(it.status).toBe('cancelled');
+    expect(q('#sk-note').textContent).toBe('Stopped. Nothing was saved.');
+    expect(q('#sk-progress').hidden).toBe(true);
+  }, LONG);
+
+  it('the video engine: two passes of x264 bring the sample under the goal; a MOV it reads too', async () => {
+    await open(1280);
+    const it = await take([await sample({ seconds: 2 })]);
+    const goal = Math.max(0.2, Math.round(it.info.size * 0.4 / 1e4) / 100);
+    await shrink({ target: 'custom', custom: goal, engine: 'ffmpeg', format: 'mp4', twoPass: true }, 240000);
+    const r = it.result;
+    expect(r && r.engine).toBe('ffmpeg');
+    expect(r.two).toBe(true);
+    expect(r.blob.size).toBeLessThanOrEqual(goal * 1e6);
+    expect(String.fromCharCode(...(await head(r.blob, 8)).slice(4))).toBe('ftyp');
+    const mov = await take([new File([await (await fetch('../convert/fixtures/tone.mov')).arrayBuffer()], 'tone.mov', { type: 'video/quicktime' })]);
+    S().settings.set({ target: 'custom', custom: 0.2 });
+    await S().app.run({ only: mov });
+    expect(!!mov.result && mov.result.blob.size <= 200000).toBe(true);
+  }, { timeout: 300000 });
+});
+
+describe('Slop Shrink: commands and the assistant', () => {
+  it('Ctrl+K has the shrink commands; the assistant has its tools and reads the state', async () => {
+    await open(1280);
+    const C = W().SlopCmd;
+    for (const id of ['shrink.run', 'shrink.open', 'shrink.undo', 'shrink.goal-10']) expect(!!C.get(id)).toBe(true);
+    await C.prepare();
+    for (const tool of ['new-shrink', 'add-video', 'set-goal', 'shrink-video', 'export-video']) expect(!!C.get('shrink.ai.' + tool)).toBe(true);
+    const out = await C.exec('shrink.ai.set-goal', { mb: 25 });
+    expect(out.ok).toBe(true);
+    expect(String(out.value)).toMatch(/^Goal 25 MB/);
+    const st = await C.state();
+    expect(st.app).toBe('Slop Shrink');
+    expect(st.goalBytes).toBe(25e6);
+    expect(q('#sk-goal [data-v="25"]').getAttribute('aria-pressed')).toBe('true');
+  }, { timeout: 40000 });
+});
+
+SlopTest.run({ name: 'Slop Shrink' });
+</script>
+</body>
+</html>

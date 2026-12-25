@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Stems: the phone, asking before the AI model downloads, plain-word errors, Ctrl+K and the assistant</title>
+<style>body { margin: 0; }</style></head>
+<body>
+  <!-- Covers: stems/index.html, stems/js/main.js, stems/js/panel.js, stems/js/model.js, stems/js/split.js, stems/js/audio.js, stems/js/commands.js, stems/js/ai-commands.js, stems/js/mixer-ui.js -->
+  <script src="../harness.js"></script>
+  <script src="stems-frame.js"></script>
+  <script>
+  const { describe, it, expect, waitFor } = SlopTest;
+  const T = StemsTest;
+
+  describe('Slop Stems: the look and the edges', () => {
+    it('390 px: nothing scrolls sideways, the closed sheet shows Download, and Settings opens the panel', async () => {
+      const D = await T.open(390);
+      await T.sample(D);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(391);
+      const dl = T.footButton(D, /^Download$/);
+      await waitFor(() => T.visible(dl));
+      expect(dl.getBoundingClientRect().bottom).toBeLessThanOrEqual(801);
+      for (const r of D.querySelectorAll('.st-row')) expect(r.getBoundingClientRect().right).toBeLessThanOrEqual(391);
+      expect(T.visible(D.getElementById('st-panel-open'))).toBe(true);
+      D.getElementById('st-panel-open').click();
+      await waitFor(() => T.visible(D.querySelector('#st-mode [data-v="ai"]')));
+    }, { timeout: 120000 });
+
+    it('AI: 4 stems asks first: Get more names the model, its licence, its source and size, and closing it downloads nothing', async () => {
+      const D = await T.open(1280), S = await T.sample(D), W = D.defaultView;
+      const asked = [];
+      const real = W.fetch;
+      W.fetch = (u, o) => { asked.push(String(u && u.url || u)); return real.call(W, u, o); };
+      D.querySelector('#st-mode [data-v="ai"]').click();
+      expect(S.app.state().mode).toBe('ai');
+      await waitFor(() => /75 MB/.test(D.getElementById('st-model-line').textContent));
+      expect(T.visible(D.getElementById('st-model-get'))).toBe(true);
+      const run = T.footButton(D, /Get the model and split/);
+      expect(!!run).toBe(true);
+      expect([...D.querySelectorAll('.st-row')].map((r) => r.dataset.stem)).toEqual(['vocals', 'instrumental']);
+      run.click();
+      const dlg = await waitFor(() => D.querySelector('.ai-dlg'));
+      const text = dlg.textContent;
+      expect(text).toContain('Spleeter 4 stems');
+      expect(text).toContain('Apache License 2.0');
+      expect(text).toContain('huggingface.co');
+      expect(text).toMatch(/75 MB in 4 files/);
+      [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+      await waitFor(() => !D.querySelector('.ai-dlg'));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(asked.filter((u) => /huggingface|hf\.co/.test(u))).toEqual([]);
+      expect(S.split.job()).toBe(null);
+      expect(S.app.state().split.mode).toBe('instant');
+      D.querySelector('#st-mode [data-v="instant"]').click();
+      expect(S.app.state().mode).toBe('instant');
+    }, { timeout: 120000 });
+
+    it('errors in plain words: a file with no sound is refused and the song stays', async () => {
+      const D = await T.open(1280), S = await T.sample(D), W = D.defaultView;
+      const r = await W.SlopIntake.take([new W.File(['these are notes, not music'], 'notes.mp3', { type: 'audio/mpeg' })], { to: 'stems' });
+      expect(r.skipped.length).toBe(1);
+      expect(r.skipped[0].reason).toBe('notes.mp3 has no sound this browser can read. Try an MP3, WAV, FLAC, OGG or M4A file.');
+      expect(S.app.state().song.name).toBe('Sample song.wav');
+      const refused = await W.SlopIntake.take([new W.File(['x'], 'notes.txt', { type: 'text/plain' })], { to: 'stems' });
+      expect(refused.added.length).toBe(0);
+      expect(refused.skipped.map((x) => x.reason).join(' ')).toMatch(/notes\.txt is not a song/);
+      S.app.change(0, { mute: true }); S.app.change(1, { mute: true });
+      let err = null;
+      try { await S.app.download(); } catch (e) { err = e.message; }
+      expect(err).toBe('Every stem is muted: there is nothing to export. Unmute one.');
+    }, { timeout: 120000 });
+
+    it('Ctrl+K lists the commands with their keys, and the assistant has its tools with argument schemas', async () => {
+      const D = await T.open(1280), W = D.defaultView, C = W.SlopCmd;
+      expect(C.get('stems.run').keys).toEqual(['Mod+Enter']);
+      expect(C.get('stems.mute-1').keys).toEqual(['1']);
+      expect(C.get('stems.play').keys).toEqual(['K']);
+      await C.prepare();
+      const tools = C.list().filter((c) => c.args && c.id.startsWith('stems.ai.')).map((c) => c.tool).sort();
+      expect(tools).toEqual(['add_song', 'export_stems', 'get_tempo_and_key', 'new_split', 'set_stem', 'split_song']);
+      const added = await C.exec('stems.ai.add-song', { sample: true });
+      expect(added.ok).toBe(true);
+      expect(String(added.value)).toMatch(/^Opened Sample song\.wav \(0:16\)\. 120 BPM .*A minor \(Camelot 8A/);
+      const set = await C.exec('stems.ai.set-stem', { stem: 'vocals', mute: false, volume: 80 });
+      expect(set.ok).toBe(true);
+      expect(String(set.value)).toBe('Mixer: vocals 80%, instrumental 100%.');
+      const bad = await C.exec('stems.ai.set-stem', { stem: 'drums', mute: true });
+      expect(bad.ok).toBe(false);
+      const ai = await C.exec('stems.ai.split-song', { mode: 'ai' });
+      expect(ai.ok).toBe(false);
+      expect(String(ai.error)).toMatch(/Get the model/);
+      expect(C.state().tempo.bpm).toBe(120);
+      expect(C.state().stems.map((s) => s.stem)).toEqual(['vocals', 'instrumental']);
+    }, { timeout: 120000 });
+
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

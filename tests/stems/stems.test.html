@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Stems: the sample song, the karaoke, the mixer, export, undo and the keys</title>
+<style>body { margin: 0; }</style></head>
+<body>
+  <!-- Covers: stems/index.html, stems/css/stems.css, stems/css/mixer.css, stems/js/main.js, stems/js/app.js, stems/js/audio.js, stems/js/player.js, stems/js/wave.js, stems/js/mixer-ui.js, stems/js/split.js, stems/js/export.js, stems/js/panel.js, stems/js/engine/engine.js, stems/js/engine/worker.js, stems/js/core/karaoke.js, stems/js/core/analysis.js, stems/js/core/wav.js, stems/i18n/index.js, stems/i18n/en/app.js, stems/i18n/en/panel.js -->
+  <script src="../harness.js"></script>
+  <script src="stems-frame.js"></script>
+  <script>
+  const { describe, it, expect, waitFor } = SlopTest;
+  const T = StemsTest;
+  const until = (D) => { const S = D.defaultView.SlopStems; return waitFor(() => !S.split.job() && !S.app.state().exporting, { timeout: 60000 }); };
+
+  describe('Slop Stems: a song in, karaoke out', () => {
+    it('1280 px: the empty page says what the app does and offers a sample; Open song… in the header and at the panel\'s foot', async () => {
+      const D = await T.open(1280);
+      expect(T.visible(D.getElementById('st-empty'))).toBe(true);
+      expect(D.querySelector('.st-hello').textContent).toMatch(/vocals out/);
+      expect([...D.querySelectorAll('#st-drop button')].some((b) => /Try a sample song/.test(b.textContent))).toBe(true);
+      expect([...D.querySelectorAll('#st-bar button')].some((b) => /Open song/.test(b.textContent + (b.getAttribute('aria-label') || '')))).toBe(true);
+      const open = T.footButton(D, /^Open song/);
+      expect(T.visible(open) && D.getElementById('st-panel').contains(open)).toBe(true);
+      expect(D.getElementById('st-panel').getBoundingClientRect().left).toBeGreaterThan(D.getElementById('st-view').getBoundingClientRect().right - 1);
+    }, { timeout: 60000 });
+
+    it('the sample song: 120 BPM in A minor, the karaoke made at once (the vocals muted), Download at the foot', async () => {
+      const D = await T.open(1280), S = await T.sample(D), st = S.app.state();
+      expect(st.facts.tempo.bpm).toBe(120);
+      expect(`${st.facts.key.note} ${st.facts.key.mode}`).toBe('A minor');
+      const chips = [...D.querySelectorAll('#st-facts .st-chip')].map((c) => c.textContent);
+      expect(chips).toEqual(['120 BPM', 'A minor · 8A', '0:16']);
+      expect([...D.querySelectorAll('.st-row')].map((r) => r.dataset.stem)).toEqual(['vocals', 'instrumental']);
+      expect(D.querySelector('.st-row[data-stem="vocals"] .st-mute').getAttribute('aria-pressed')).toBe('true');
+      expect(D.querySelector('.st-row[data-stem="vocals"]').classList.contains('st-silent')).toBe(true);
+      expect(T.foot(D).map((b) => b.textContent.trim()).filter((x) => /Download|Save to Slop Drive|Open in/.test(x)).length).toBe(3);
+      expect(D.getElementById('st-export-note').textContent).toContain('Sample song (karaoke).wav');
+      expect(D.getElementById('st-view').hasAttribute('aria-busy')).toBe(false);
+      expect(D.getElementById('st-facts-grid').textContent).toMatch(/Relative key: C major/);
+    }, { timeout: 120000 });
+
+    it('Download makes a WAV of what you hear: the voice is mostly gone, the chords and the bass are there', async () => {
+      const D = await T.open(1280), S = await T.sample(D), got = T.catchDownloads(D);
+      T.footButton(D, /^Download$/).click();
+      await waitFor(() => got.length === 1, { timeout: 60000 });
+      expect(got[0].name).toBe('Sample song (karaoke).wav');
+      const w = await T.readWav(got[0].blob), parts = S.sample.make().parts;
+      expect([w.riff, w.ch, w.rate, w.bits]).toEqual(['RIFF', 2, 44100, 16]);
+      expect(Math.abs(w.seconds - 16)).toBeLessThan(0.01);
+      expect(T.share(w.chans, parts.lead)).toBeLessThan(0.4);
+      expect(T.share(w.chans, parts.keys)).toBeGreaterThan(0.8);
+      expect(T.share(w.chans, parts.bass)).toBeGreaterThan(0.85);
+    }, { timeout: 120000 });
+
+    it('MP3, and each stem as its own WAV in a ZIP', async () => {
+      const D = await T.open(1280), S = await T.sample(D), got = T.catchDownloads(D);
+      D.querySelector('#st-format [data-v="mp3"]').click();
+      expect(T.visible(D.getElementById('st-kbps'))).toBe(true);
+      T.footButton(D, /^Download$/).click();
+      await waitFor(() => got.length === 1, { timeout: 90000 });
+      const head = new Uint8Array(await got[0].blob.slice(0, 3).arrayBuffer());
+      expect(got[0].name).toBe('Sample song (karaoke).mp3');
+      expect(got[0].blob.type).toBe('audio/mpeg');
+      expect(head[0] === 0xff || String.fromCharCode(...head) === 'ID3').toBe(true);
+      expect(got[0].blob.size).toBeGreaterThan(100000);
+      D.querySelector('#st-format [data-v="wav"]').click();
+      D.querySelector('#st-what [data-v="each"]').click();
+      expect(D.getElementById('st-export-note').textContent).toContain('2 WAV files in a ZIP');
+      T.footButton(D, /^Download$/).click();
+      await waitFor(() => got.length === 2, { timeout: 60000 });
+      expect(got[1].name).toBe('Sample song (stems).zip');
+      const files = await D.defaultView.SlopZip.unzip(got[1].blob);
+      expect(files.map((f) => f.name)).toEqual(['Sample song (vocals).wav', 'Sample song (instrumental).wav']);
+      expect(S.app.state().out.what).toBe('each');
+    }, { timeout: 180000 });
+
+    it('the mixer: Solo, Mute and the volume, the keys 1 and Shift+2, and Ctrl+Z and Ctrl+Shift+Z', async () => {
+      const D = await T.open(1280), S = await T.sample(D), A = S.app;
+      const heard = () => S.mixer.heard(A.state().mix);
+      expect(heard()).toEqual([0, 1]);
+      D.querySelector('.st-row[data-stem="vocals"] .st-mute').click();
+      expect(heard()).toEqual([1, 1]);
+      D.querySelector('.st-row[data-stem="vocals"] .st-solo').click();
+      expect(heard()).toEqual([1, 0]);
+      expect(D.getElementById('st-export-note').textContent).toContain('(vocals).wav');
+      T.key(D, '1');
+      expect(A.state().mix[0].mute).toBe(true);
+      expect(heard()).toEqual([0, 0]);
+      T.key(D, '2', { shiftKey: true });
+      expect(heard()).toEqual([0, 1]);
+      const vol = D.querySelector('.st-row[data-stem="instrumental"] .st-vol');
+      vol.value = '50'; vol.dispatchEvent(new D.defaultView.Event('input', { bubbles: true }));
+      expect(A.state().mix[1].gain).toBe(0.5);
+      expect(D.querySelector('.st-row[data-stem="instrumental"] .st-vol-out').textContent).toBe('50 %');
+      T.key(D, 'z', { ctrlKey: true });
+      expect(A.state().mix[1].gain).toBe(1);
+      T.key(D, 'z', { ctrlKey: true });
+      expect(A.state().mix[1].solo).toBe(false);
+      T.key(D, 'z', { ctrlKey: true, shiftKey: true });
+      expect(A.state().mix[1].solo).toBe(true);
+    }, { timeout: 120000 });
+
+    it('the karaoke settings: strength 0 leaves the voice in, the song is split again, and undo brings the strength back', async () => {
+      const D = await T.open(1280), S = await T.sample(D), A = S.app;
+      const energy = () => { const b = A.state().split.stems[0].buffer.getChannelData(0); let e = 0; for (let i = 0; i < b.length; i += 3) e += b[i] * b[i]; return e; };
+      const before = energy();
+      expect(before).toBeGreaterThan(1);
+      const s = D.getElementById('st-strength');
+      s.value = '0'; s.dispatchEvent(new D.defaultView.Event('input')); s.dispatchEvent(new D.defaultView.Event('change'));
+      expect(D.getElementById('st-strength-out').textContent).toBe('0 %');
+      await waitFor(() => A.state().split.opts && A.state().split.opts.strength === 0 && !S.split.job(), { timeout: 60000 });
+      expect(energy()).toBeLessThan(1e-6);
+      expect(A.state().mix[0].mute).toBe(true, 'the mixer is kept');
+      T.key(D, 'z', { ctrlKey: true });
+      await waitFor(() => A.state().split.opts.strength === 1 && !S.split.job(), { timeout: 60000 });
+      expect(Math.abs(energy() - before) / before).toBeLessThan(1e-3);
+      expect(D.getElementById('st-strength').value).toBe('100');
+    }, { timeout: 180000 });
+
+    it('Space plays and pauses; the waveform is a slider: the arrows, Home and End move the playhead', async () => {
+      const D = await T.open(1280), S = await T.sample(D), P = S.player;
+      D.body.focus();
+      T.key(D, ' ');
+      expect(P.playing()).toBe(true);
+      expect(D.getElementById('st-play').getAttribute('aria-pressed')).toBe('true');
+      T.key(D, ' ');
+      expect(P.playing()).toBe(false);
+      const w = D.getElementById('st-wave');
+      w.focus();
+      T.key(D, 'Home', {}, w); T.key(D, 'ArrowRight', {}, w);
+      expect(Math.round(P.position())).toBe(5);
+      expect(w.getAttribute('aria-valuetext')).toBe('0:05 of 0:16');
+      T.key(D, 'End', {}, w);
+      expect(Math.round(P.position())).toBe(16);
+      D.getElementById('st-rewind').click();
+      expect(P.position()).toBe(0);
+      expect(D.getElementById('st-time').textContent).toBe('0:00 / 0:16');
+    }, { timeout: 120000 });
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

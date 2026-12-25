@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Press · align, distribute and group</title>
+<style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style></head>
+<body>
+  <!-- Covers: press/js/ui/arrange.js, press/js/edit/select.js, press/js/core/items.js, press/js/edit/clipboard.js, press/js/ui/menus.js,
+       press/js/ui/controlbar.js, shared/transform/align.js -->
+  <iframe id="app" src="../../press/index.html?new"></iframe>
+  <script src="../harness.js"></script>
+  <script src="boot.js"></script>
+  <script>
+  const { describe, it, expect } = SlopTest;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  /** Three rectangles on page 1 (unequal gaps), selected. Returns their ids. */
+  function three() {
+    const { doc, page } = freshDoc({ pages: 1, facing: false });
+    const M = PR.model, I = PR.items;
+    const ids = [[60, 100, 80], [200, 160, 40], [420, 220, 60]].map(([x, y, w]) => I.add(doc, page.items, M.item('rect', x, y, w, 50)).id);
+    PR.history.reset();
+    PR.select(ids);
+    return ids;
+  }
+  const item = (id) => PR.model.findItem(PR.state.doc, id).item;
+  /** A click with the Selection tool on the centre of a frame (Shift with shift: true). */
+  function clickOn(id, opts = {}) {
+    const V = PR.view, it = item(id), s = V.surfaceFor(0), p = V.toScreen(s.x + it.x + it.w / 2, s.y + it.y + it.h / 2);
+    const c = W.document.getElementById('view'), r = c.getBoundingClientRect();
+    ['pointerdown', 'pointerup'].forEach((type) => c.dispatchEvent(new W.PointerEvent(type, Object.assign({ bubbles: true, cancelable: true, clientX: r.left + p.x, clientY: r.top + p.y, pointerId: 9, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1 }, opts))));
+  }
+
+  describe('align and distribute', () => {
+    it('Align Left Edges lines the frames up with the leftmost, as one undo step', async () => {
+      await bootPress();
+      const ids = three();
+      PR.actions.run('align.left');
+      expect(ids.map((id) => item(id).x)).toEqual([60, 60, 60]);
+      expect(PR.history.undo.length).toBe(1);
+      PR.history.doUndo();
+      expect(item(ids[2]).x).toBe(420);
+    });
+    it('Align to Page centres the frames on the page; one frame aligns to the margins', () => {
+      const ids = three(), w = PR.state.doc.size.w;
+      PR.arrange.align('hcenter', 'page');
+      ids.forEach((id) => expect(Math.round(item(id).x + item(id).w / 2)).toBe(Math.round(w / 2)));
+      PR.select([ids[0]]);
+      PR.arrange.align('left', 'selection');
+      expect(item(ids[0]).x).toBeCloseTo(PR.pages.margins(PR.state.doc, 0).left);   // x + (margin - x): the last bit of a double may differ
+    });
+    it('Distribute Horizontal Space leaves equal gaps; the outer frames stay', () => {
+      const ids = three();
+      PR.actions.run('distribute.h');
+      const [a, b, c] = ids.map(item);
+      expect(Math.round(b.x - (a.x + a.w))).toBe(Math.round(c.x - (b.x + b.w)));
+      expect([a.x, c.x]).toEqual([60, 420]);
+    });
+    it('the Object menu and the control bar offer them for several frames', async () => {
+      three();
+      const ids = PR.ui.MENUS.find((m) => m.id === 'Object').items.filter((x) => x && x.items).flatMap((x) => x.items);
+      expect(ids).toContain('align.left');
+      expect(ids).toContain('distribute.v');
+      PR.ui.refreshControlBar(true);
+      expect(!!W.document.querySelector('#controlbar [data-cmd="align.left"]')).toBe(true);
+    });
+  });
+
+  describe('group', () => {
+    it('Group: a click on one frame selects the group, and the group moves and is copied as one', async () => {
+      const ids = three();
+      PR.select(ids.slice(0, 2));
+      PR.actions.run('object.group');
+      expect(item(ids[0]).group).toBeTruthy();
+      expect(item(ids[0]).group).toBe(item(ids[1]).group);
+      PR.tools.set('select'); PR.view.fitPage(); await sleep(50);
+      PR.select([]);
+      clickOn(ids[1]);
+      expect(PR.state.sel.slice().sort()).toEqual(ids.slice(0, 2).sort());
+      clickOn(ids[2], { shiftKey: true });
+      expect(PR.state.sel.length).toBe(3);
+      clickOn(ids[0], { shiftKey: true });   // Shift-click on a member drops the whole group
+      expect(PR.state.sel).toEqual([ids[2]]);
+      PR.select(ids.slice(0, 2));
+      const copies = PR.items.duplicate(PR.state.doc, ids.slice(0, 2), 10, 10);
+      expect(copies[0].group).toBe(copies[1].group);
+      expect(copies[0].group).not.toBe(item(ids[0]).group);
+    });
+    it('Ungroup clears the group, and undo brings it back', () => {
+      const ids = three();
+      PR.select(ids.slice(0, 2));
+      PR.arrange.group();
+      PR.actions.run('object.ungroup');
+      expect(!!item(ids[0]).group).toBe(false);
+      PR.history.doUndo();
+      expect(!!item(ids[0]).group).toBe(true);
+    });
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

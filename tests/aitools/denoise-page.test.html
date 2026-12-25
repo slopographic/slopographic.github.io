@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AI Tools · Denoise: the filters run off the page, so it stays responsive, and Apply turns into Stop</title>
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; } iframe { width: 1000px; height: 800px; border: 0; }</style>
+</head>
+<body>
+  <iframe id="app" title="AI Tools Denoise page"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: aitools/denoise/denoise.js, aitools/denoise/filters.worker.js, aitools/denoise/filters.js, aitools/common.js, aitools/denoise/index.html
+  const { describe, it, expect, waitFor, sleep, run } = SlopTest;
+  const frame = document.getElementById('app');
+  const doc = () => frame.contentDocument, win = () => frame.contentWindow;
+  async function openPage() {
+    await new Promise((resolve) => { frame.onload = resolve; frame.src = '../../aitools/denoise/?t=' + Date.now(); });
+    await waitFor(() => win().SlopIntake && win().SlopIntake.spec('ai-denoise') && !doc().getElementById('ui').hidden, { timeout: 15000 });
+  }
+  /** A noisy photo of w × h, as a PNG file from the frame's own window. */
+  async function photo(w, h) {
+    const c = doc().createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'), img = g.createImageData(w, h);
+    for (let i = 0; i < img.data.length; i += 4) { const v = (i * 2654435761) >>> 24; img.data[i] = img.data[i + 1] = img.data[i + 2] = v; img.data[i + 3] = 255; }
+    g.putImageData(img, 0, 0);
+    return new (win().File)([await new Promise((r) => c.toBlob(r, 'image/png'))], 'noisy.png', { type: 'image/png' });
+  }
+  const load = async (w, h) => {
+    await win().SlopIntake.take([await photo(w, h)], { to: 'ai-denoise', source: 'drop' });
+    await waitFor(() => !doc().getElementById('run').disabled, { timeout: 15000 });
+  };
+
+  describe('AI Tools Denoise', () => {
+    it('a big photo filters in a worker: frames keep coming while it runs, then the result is painted', async () => {
+      await openPage();
+      await load(2048, 1536);
+      const b = doc().getElementById('run');
+      b.click();
+      expect(b.textContent).toBe('Stop');
+      let frames = 0, on = true;
+      const tick = () => { if (!on) return; frames++; win().requestAnimationFrame(tick); };
+      win().requestAnimationFrame(tick);
+      await sleep(300);
+      expect(frames > 3).toBe(true);   // the main thread was free (the old page froze for over a second here)
+      await waitFor(() => /^Done in/.test(doc().getElementById('msg').textContent), { timeout: 60000 });
+      on = false;
+      expect(b.textContent).toBe('Apply');
+      expect(doc().getElementById('dl').disabled).toBe(false);
+    }, { timeout: 90000 });
+    it('Download goes through the shared SlopUI.download (no copy of its own)', async () => {
+      const U = win().SlopUI, real = U.download, got = [];
+      U.download = (blob, name) => got.push([blob, name]);
+      try {
+        await waitFor(() => !doc().getElementById('dl').disabled, { timeout: 60000 });   // the photo from the first test is done
+        doc().getElementById('dl').click();
+        await waitFor(() => got.length === 1, { timeout: 10000 });
+        win().SlopAITools.download('notes.txt', 'hello');
+        await waitFor(() => got.length === 2);
+      } finally { U.download = real; }
+      expect(got[0][1]).toBe('denoised.png');
+      expect(got[0][0].type).toBe('image/png');
+      expect(got[1][1]).toBe('notes.txt');
+      expect(await got[1][0].text()).toBe('hello');
+    }, { timeout: 90000 });
+    it('Stop ends the run and leaves the photo as it was', async () => {
+      await load(2048, 1536);
+      const b = doc().getElementById('run');
+      b.click();
+      await sleep(50);
+      b.click();
+      expect(b.textContent).toBe('Apply');
+      expect(doc().getElementById('msg').textContent).toBe('Stopped. The photo is unchanged.');
+      await sleep(300);
+      expect(doc().getElementById('dl').disabled).toBe(true);
+    }, { timeout: 60000 });
+  });
+  run({ name: 'AI Tools Denoise page' });
+  </script>
+</body>
+</html>

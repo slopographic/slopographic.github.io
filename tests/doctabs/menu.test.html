@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SlopDocTabs: the tab menu tests</title>
+  <link rel="stylesheet" href="../../shared/doctabs/doctabs.css">
+  <link rel="stylesheet" href="../../shared/slopui.css">
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui, sans-serif; } #strip { margin: 16px; width: 760px; }</style>
+</head>
+<body>
+  <div id="strip"></div>
+  <script src="../harness.js"></script>
+  <script src="../../shared/slopui.js"></script>
+  <script src="../../shared/doctabs/tabs.js"></script>
+  <script src="../../shared/doctabs/menu.js"></script>
+  <!-- The tab menu (shared/doctabs/menu.js): a right-click, the Menu key and a long press open it on that tab; Rename edits
+       the name in place, Close / Close other tabs / Close tabs to the right close the right ones and a Cancel on an unsaved
+       tab stops the rest; Save to Slop Drive is there only with a hub; the menu goes with the strip. -->
+  <script>
+  (function () {
+    'use strict';
+    const { describe, it, expect, beforeEach, afterEach, waitFor, sleep } = SlopTest;
+    let host = null, api = null, answer = true, asked = [];
+    const adapter = () => ({
+      newDoc: () => ({ title: 'Blank', edited: false }),
+      serialize: (doc) => ({ title: doc.title }),
+      restore: (s) => ({ title: s.title, edited: false }),
+      title: (doc) => doc.title,
+      dirty: (doc) => doc.edited,
+      activate() {}, deactivate() {},
+      drive: { ext: '.txt', mime: 'text/plain' },
+    });
+    function strip(names) {
+      if (api) api.destroy();
+      host = document.getElementById('strip'); host.replaceChildren();
+      answer = true; asked = [];
+      api = SlopDocTabs.mount(host, adapter(), { appId: 'menu-' + Math.random().toString(36).slice(2, 8), toast() {}, confirm: (t, msg) => { asked.push(msg); return Promise.resolve(answer); } });
+      return names.map((n) => api.openDoc({ title: n, edited: false }).doc);
+    }
+    const tabEl = (doc) => host.querySelector('.sl-doctab[data-id="' + api.tabOf(doc) + '"]');
+    const titles = () => api.tabs().map((t) => t.title);
+    const menuEl = () => document.querySelector('.sui-menu');
+    const rows = () => [...menuEl().querySelectorAll('.sui-row')].map((r) => r.querySelector('.sui-lbl').textContent + (r.disabled ? ' (off)' : ''));
+    const pick = (label) => [...menuEl().querySelectorAll('.sui-row')].find((r) => r.querySelector('.sui-lbl').textContent === label).click();
+    function rightClick(doc) {
+      const r = tabEl(doc).getBoundingClientRect();
+      const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + 10, button: 2 });
+      tabEl(doc).querySelector('.sl-doctab-name').dispatchEvent(e);
+      return e;
+    }
+    const ptr = (el, type, x, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 3, isPrimary: true, clientX: x, clientY: y }));
+
+    describe('the tab menu', () => {
+      beforeEach(() => { SlopUI.closeMenu(); delete window.SlopHub; });
+      afterEach(() => { SlopUI.closeMenu(); if (api) api.destroy(); api = null; delete window.SlopHub; });
+
+      it('a right-click on a tab opens its menu at the pointer (the browser menu does not show)', () => {
+        const [A, B, C] = strip(['Alpha', 'Beta', 'Gamma']);
+        const e = rightClick(B);
+        expect(e.defaultPrevented).toBe(true);
+        expect(!!menuEl()).toBe(true);
+        expect(rows()).toEqual(['Rename', 'Close', 'Close other tabs', 'Close tabs to the right']);
+        SlopUI.closeMenu();
+        rightClick(C);
+        expect(rows()).toEqual(['Rename', 'Close', 'Close other tabs', 'Close tabs to the right (off)']);   // the last tab: nothing to its right
+        SlopUI.closeMenu();
+        strip(['Only']); rightClick(api.current());
+        expect(rows()).toEqual(['Rename', 'Close', 'Close other tabs (off)', 'Close tabs to the right (off)']);
+        expect(A.title).toBe('Alpha');
+      });
+
+      it('Rename edits that tab\'s name in place, even when it is not the tab on screen', () => {
+        const [A] = strip(['Alpha', 'Beta']);
+        rightClick(A);
+        pick('Rename');
+        const inp = host.querySelector('input.sl-doctab-edit');
+        expect(!!inp).toBe(true);
+        expect(inp.value).toBe('Alpha');
+        expect(document.activeElement).toBe(inp);
+        inp.value = 'Följesedel 106531'; inp.dispatchEvent(new Event('input'));
+        inp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        expect(api.nameOf(A)).toBe('Följesedel 106531');
+        expect(titles()).toEqual(['Följesedel 106531', 'Beta']);
+        // a right-click in the name field keeps the browser's own menu (copy, paste)
+        rightClick(A); pick('Rename');
+        const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        host.querySelector('input.sl-doctab-edit').dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+        host.querySelector('input.sl-doctab-edit').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      });
+
+      it('Close, Close other tabs and Close tabs to the right close the right tabs', async () => {
+        const [A, B, C, D] = strip(['A', 'B', 'C', 'D']);
+        rightClick(B); pick('Close tabs to the right');
+        await waitFor(() => titles().length === 2);
+        expect(titles()).toEqual(['A', 'B']);
+        api.openDoc({ title: 'E', edited: false });
+        rightClick(A); pick('Close other tabs');
+        await waitFor(() => titles().length === 1);
+        expect(titles()).toEqual(['A']);
+        expect(api.current()).toBe(A);
+        api.openDoc({ title: 'F', edited: false });
+        rightClick(A); pick('Close');
+        await waitFor(() => titles().length === 1);
+        expect(titles()).toEqual(['F']);
+        expect([C, D].every((d) => api.tabOf(d) === null)).toBe(true);
+      });
+
+      it('a tab with unsaved changes asks; Cancel keeps it and the tabs after it', async () => {
+        const [A, B, C, D] = strip(['A', 'B', 'C', 'D']);
+        C.edited = true; api.changed(C);
+        answer = false;
+        rightClick(A); pick('Close other tabs');
+        await waitFor(() => asked.length === 1);
+        await sleep(20);
+        expect(asked[0]).toContain('“C”');
+        expect(titles()).toEqual(['A', 'C', 'D']);   // B closed, C was kept, so D was not touched
+        answer = true;
+        expect(await SlopDocTabs.closeEach(api, [C, D])).toBe(2);
+        expect(titles()).toEqual(['A']);
+        expect(B.title).toBe('B');
+      });
+
+      it('Save to Slop Drive is there when the page has the hub; it saves that tab', async () => {
+        const [A, B] = strip(['Alpha', 'Beta']);
+        let saved = null;
+        window.SlopHub = {};
+        api.saveToDrive = (doc) => { saved = doc; return Promise.resolve('id-1'); };
+        rightClick(A);
+        expect(rows()).toEqual(['Rename', 'Save to Slop Drive', 'Close', 'Close other tabs', 'Close tabs to the right']);
+        pick('Save to Slop Drive');
+        expect(saved).toBe(A);
+        expect(api.current()).toBe(A);   // the tab is shown first: an app saves the document on screen
+        expect(B.title).toBe('Beta');
+      });
+
+      it('the Menu key and Shift+F10 open the menu of the focused tab', () => {
+        const [A, B] = strip(['Alpha', 'Beta']);
+        tabEl(B).focus();
+        const e = new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true });
+        tabEl(B).dispatchEvent(e);
+        expect(e.defaultPrevented).toBe(true);
+        expect(rows()[0]).toBe('Rename');
+        pick('Rename');
+        expect(host.querySelector('input.sl-doctab-edit').value).toBe('Beta');
+        host.querySelector('input.sl-doctab-edit').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        tabEl(A).dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true }));
+        expect(!!menuEl()).toBe(true);
+      });
+
+      it('a long press opens the menu on a touch screen; a press that moves or lifts early does not', async () => {
+        const [A, B] = strip(['Alpha', 'Beta']);
+        const n = tabEl(A), r = n.getBoundingClientRect(), x = r.left + 12, y = r.top + 10;
+        ptr(n, 'pointerdown', x, y); await sleep(200); ptr(n, 'pointerup', x, y); await sleep(500);
+        expect(menuEl()).toBe(null);
+        ptr(n, 'pointerdown', x, y); ptr(n, 'pointermove', x + 20, y); await sleep(700);
+        expect(menuEl()).toBe(null);
+        ptr(n, 'pointerdown', x, y); await sleep(700);
+        expect(!!menuEl()).toBe(true);
+        ptr(n, 'pointerup', x, y);
+        n.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));   // the lift is not a tap on the tab
+        expect(api.current()).toBe(B);
+        expect(!!menuEl()).toBe(true);
+      });
+
+      it('a right-click off the tabs keeps the browser menu, and a destroyed strip has no menu', () => {
+        const [A] = strip(['Alpha']);
+        const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        host.querySelector('.sl-doctabs-new').dispatchEvent(e);
+        expect(e.defaultPrevented).toBe(false);
+        const n = tabEl(A);
+        api.destroy(); api = null;
+        host.append(n);
+        const e2 = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+        n.dispatchEvent(e2);
+        expect(e2.defaultPrevented).toBe(false);
+        expect(menuEl()).toBe(null);
+      });
+    });
+
+    SlopTest.run({ name: 'SlopDocTabs menu' });
+  })();
+  </script>
+</body>
+</html>

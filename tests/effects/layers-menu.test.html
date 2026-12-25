@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Effects · right-click menus and dragging layer rows</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- Covers: effects/js/ui/timeline-menu.js, effects/js/ui/timeline.js, effects/js/app/actions.js, effects/js/app/cmd.js,
+       effects/js/main.js, effects/index.html, effects/css/effects.css, shared/ctxmenu.js — a right-click (or the Menu
+       key) on a layer row, a keyframe or the preview opens a menu of what can be done there; Space on a focused row picks
+       it; a row dragged up or down moves the layer in the stack, one undo step. -->
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  const f = document.getElementById('app');
+  let W, D, A;
+  const rows = () => [...D.querySelectorAll('.fx-lrow[data-layer]')];
+  const ids = () => rows().map((r) => r.dataset.layer);
+  const names = () => A.S.doc.layers.map((l) => l.name);
+  const menuLabels = () => [...D.querySelectorAll('.sui-menu .sui-row .sui-lbl')].map((x) => x.textContent);
+  const menuRow = (label) => [...D.querySelectorAll('.sui-menu .sui-row')].find((r) => r.querySelector('.sui-lbl').textContent === label);
+  function rightClick(el) {
+    const r = el.getBoundingClientRect();
+    el.dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 10, clientY: r.top + r.height / 2, detail: 1, button: 2 }));
+  }
+  const pointer = (el, type, x, y) => el.dispatchEvent(new W.PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, pointerId: 7, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1 }));
+
+  describe('Slop Effects: menus on the timeline and the preview', () => {
+    it('boots with three layers', async () => {
+      f.src = '../../effects/index.html';
+      await waitFor(() => f.contentWindow.SlopEffects && f.contentWindow.SlopEffects.app, { timeout: 40000 });
+      W = f.contentWindow; D = f.contentDocument; A = W.SlopEffects.app;
+      for (let k = 0; k < 3; k++) A.act.addLayer('solid', { color: '#ff0000' });
+      await waitFor(() => rows().length === 3);
+    }, { timeout: 60000 });
+
+    it('a right-click on a layer row offers the layer\'s actions, and they act on that row', async () => {
+      const before = A.S.doc.layers.length, target = ids()[1];
+      A.S.select({ layer: ids()[0], keys: [], fx: null });
+      rightClick(rows()[1].querySelector('.fx-lcell b'));
+      await waitFor(() => D.querySelector('.sui-menu'), { timeout: 2000 });
+      for (const l of ['Duplicate layer', 'Delete layer', 'Bring layer forward', 'Send layer back', 'Hide layer', 'Animate in', 'Animate out', 'Parent layer']) expect(menuLabels()).toContain(l);
+      menuRow('Hide layer').click();
+      expect(A.S.doc.layers.find((l) => l.id === target).hidden).toBe(true);
+      rightClick(rows()[1].querySelector('.fx-lcell b'));
+      await waitFor(() => menuRow('Duplicate layer'), { timeout: 2000 });
+      menuRow('Duplicate layer').click();
+      expect(A.S.doc.layers.length).toBe(before + 1);
+      A.S.undo(); A.S.undo();
+      expect(A.S.doc.layers.find((l) => l.id === target).hidden).not.toBe(true);
+    });
+
+    it('a right-click on a keyframe offers ease, copy and delete for that key', async () => {
+      const id = ids()[0];
+      A.S.select({ layer: id, keys: [], fx: null });
+      A.ka.animate('in', W.SlopEffects.propsFx.presetList()[0][0], id);
+      await waitFor(() => rows()[0].querySelector('.fx-diamond'), { timeout: 2000 });
+      const count = () => Object.values(A.S.doc.tl.tracks[id] || {}).reduce((n, k) => n + k.length, 0), n = count();
+      A.S.select({ layer: id, keys: [], fx: null });
+      rightClick(rows()[0].querySelector('.fx-diamond'));
+      await waitFor(() => D.querySelector('.sui-menu'), { timeout: 2000 });
+      for (const l of ['Ease', 'Copy keyframes', 'Delete keyframes']) expect(menuLabels()).toContain(l);
+      menuRow('Delete keyframes').click();
+      expect(count()).toBeLessThan(n);
+      A.S.undo();
+      expect(count()).toBe(n);
+    });
+
+    it('the Menu key on the preview offers the selected layer\'s actions and Add layer', async () => {
+      A.S.select({ layer: ids()[2], keys: [], fx: null });
+      const view = D.getElementById('fx-view');
+      view.tabIndex = -1; view.focus();
+      view.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true }));
+      await waitFor(() => D.querySelector('.sui-menu'), { timeout: 2000 });
+      expect(menuLabels()).toContain('Add layer');
+      expect(menuLabels()).toContain('Duplicate layer');
+      W.SlopUI.closeMenu();
+    });
+
+    it('Space on a focused layer row picks it and does not start playback', async () => {
+      A.S.select({ layer: ids()[0], keys: [], fx: null });
+      const cell = rows()[2].querySelector('.fx-lcell');
+      cell.focus();
+      cell.dispatchEvent(new W.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+      expect(A.S.sel.layer).toBe(ids()[2]);
+      expect(A.tr.playing).toBe(false);
+    });
+
+    it('a layer row dragged down two rows moves the layer there, one undo step', async () => {
+      const order = names(), cell = rows()[0].querySelector('.fx-lcell b');
+      const from = cell.getBoundingClientRect(), to = rows()[2].getBoundingClientRect();
+      pointer(cell, 'pointerdown', from.left + 20, from.top + 5);
+      pointer(cell, 'pointermove', from.left + 20, from.top + 20);
+      pointer(cell, 'pointermove', from.left + 20, to.top + 5);
+      expect(rows()[2].classList.contains('is-drop')).toBe(true);
+      pointer(cell, 'pointerup', from.left + 20, to.top + 5);
+      expect(names()).toEqual([order[1], order[2], order[0]]);
+      A.S.undo();
+      expect(names()).toEqual(order);
+    });
+  });
+  SlopTest.run({ name: 'Slop Effects layer menus' });
+  </script>
+</body>
+</html>

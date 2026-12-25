@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>To-do · the editor keeps typed input, quick add in Upcoming, focus after a redraw</title>
+  <!--
+    Covers: todo/js/ui/editor.js
+    Covers: todo/js/ui/app.js
+  -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const todo = document.createElement('iframe');
+  todo.style.cssText = 'width:1100px;height:700px;border:0;position:fixed;left:0;top:0;background:#111';
+  todo.src = '../../todo/index.html';
+  document.body.append(todo);
+  const tw = () => todo.contentWindow, td = () => todo.contentDocument;
+  const booted = () => tw() && tw().SlopTodo && td().getElementById('tBoot') && td().getElementById('tBoot').hidden;
+  const tasks = async () => (await tw().SlopData.store.list('tasks')).value;
+  const key = (node, k) => node.dispatchEvent(new (tw().KeyboardEvent)('keydown', { key: k, bubbles: true, cancelable: true }));
+  const stamp = String(Date.now());
+
+  describe('the task editor', () => {
+    it('adds a subtask on Enter in its field, and the dialog stays open', async () => {
+      await waitFor(booted, { timeout: 20000 });
+      const r = await tw().SlopData.store.put('tasks', { title: 'Parent ' + stamp, list: 'Inbox', done: false });
+      tw().SlopTodo.app.edit(r.value);
+      await waitFor(() => td().getElementById('tSubTitle'), { timeout: 8000 });
+      const sub = td().getElementById('tSubTitle');
+      sub.value = 'Buy milk ' + stamp;
+      key(sub, 'Enter');
+      await waitFor(async () => (await tasks()).some((x) => x.parentId === r.value.id && x.title === 'Buy milk ' + stamp), { timeout: 8000 });
+      expect(td().getElementById('tForm')).toBeTruthy();
+      expect(td().querySelector('.sub-list').textContent).toContain('Buy milk ' + stamp);
+      expect(sub.value).toBe('');
+    });
+
+    it('stays open after a tap beside it, so the notes are kept', async () => {
+      td().getElementById('tNotes').value = 'A long note';
+      const back = td().querySelector('.sui-back:not(.sui-out)');
+      back.dispatchEvent(new (tw().PointerEvent)('pointerdown', { bubbles: true }));
+      await new Promise((res) => setTimeout(res, 200));
+      expect(td().getElementById('tForm')).toBeTruthy();
+      expect(td().getElementById('tNotes').value).toBe('A long note');
+      td().querySelector('.sui-back:not(.sui-out) .sui-x').click();
+      await waitFor(() => !td().getElementById('tForm'), { timeout: 4000 });
+    });
+  });
+
+  describe('quick add and focus', () => {
+    it('makes a task due tomorrow in Upcoming, so it shows there', async () => {
+      td().querySelector('[data-view="upcoming"]').click();
+      const add = td().getElementById('tAdd');
+      add.value = 'Book dentist ' + stamp;
+      key(add, 'Enter');
+      await waitFor(async () => (await tasks()).some((x) => x.title === 'Book dentist ' + stamp), { timeout: 8000 });
+      const made = (await tasks()).find((x) => x.title === 'Book dentist ' + stamp);
+      const T = tw().SlopTime;
+      expect(made.due).toBe(T.addDays(T.todayIn(tw().SlopTodo.state.zone), 1));
+      await waitFor(() => td().querySelector(`.t-row[data-id="${made.id}"]`), { timeout: 8000 });
+    });
+
+    it('keeps the focus on a view button after choosing it', async () => {
+      const btn = td().querySelector('[data-view="all"]');
+      btn.focus();
+      btn.click();
+      await waitFor(() => td().querySelector('[data-view="all"][aria-pressed="true"]'), { timeout: 8000 });
+      expect(td().activeElement && td().activeElement.dataset.view).toBe('all');
+    });
+
+    it('keeps the focus in the list after ticking a task', async () => {
+      const made = (await tasks()).find((x) => x.title === 'Book dentist ' + stamp);
+      const box = td().querySelector(`.t-row[data-id="${made.id}"] .t-check`);
+      box.focus();
+      box.click();
+      await waitFor(async () => (await tw().SlopData.store.get('tasks', made.id)).value.done === true, { timeout: 8000 });
+      await waitFor(() => !td().querySelector(`.t-row[data-id="${made.id}"]`) || !td().contains(box), { timeout: 8000 });
+      await new Promise((res) => setTimeout(res, 150));
+      expect(td().activeElement === td().body).toBe(false);
+      expect(!!td().activeElement.closest('#tList, #tAdd')).toBe(true);
+    });
+  });
+
+  run({ name: 'To-do · editor, quick add and focus' });
+  </script>
+</body>
+</html>

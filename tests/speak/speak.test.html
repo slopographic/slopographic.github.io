@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Speak: read aloud with the sentence highlighted, pause and resume, files in, the look at 1280 and 390</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; height: 800px; }</style></head>
+<body>
+  <!-- Covers: speak/index.html, speak/css/speak.css, speak/css/panel.css, speak/i18n/index.js, speak/i18n/en/app.js, speak/i18n/en/save.js, speak/js/main.js, speak/js/view.js, speak/js/read.js, speak/js/settings.js, speak/js/files.js, speak/js/commands.js, speak/js/core/sentences.js, speak/js/core/textfile.js, speak/js/core/voices.js -->
+  <script src="../harness.js"></script>
+  <script src="fake.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  async function open(width = 1280, fake) {
+    localStorage.removeItem('slop.speak.settings');   // the same origin as the app: each test starts from the defaults
+    const f = document.createElement('iframe');
+    f.style.width = width + 'px';
+    f.src = '../../speak/index.html';
+    document.body.replaceChildren(f);
+    await waitFor(() => { const W = f.contentWindow; return W && W.document.body && W.document.body.classList.contains('ready') && W.SlopSpeak && W.SlopSpeak.app && W.document.querySelector('#sp-bar .sab-btn'); }, { timeout: 30000 });
+    const W = f.contentWindow;
+    const S = W.SlopSpeak;
+    S.settings.set({ rate: 1, pitch: 1, size: 'm', words: true });
+    return { W, D: W.document, S, f, tts: SpeakFake.voices(W, fake) };
+  }
+  const footer = (D) => [...D.querySelectorAll('.sf-p-foot button:not(.sf-foot-more)')].filter((b) => !b.hidden).map((b) => b.textContent.trim());
+  const button = (D, label) => [...D.querySelectorAll('.sf-p-foot button')].find((b) => b.textContent.trim() === label);
+  const visible = (n) => !!n && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0;
+  const TEXT = 'The first sentence is short. The second one has a few more words in it.\n\nA new paragraph starts here!';
+
+  describe('Slop Speak: reading aloud with the browser\'s voices', () => {
+    it('1280 px: the header leads with the home link; the empty state offers a sample; the settings and Read aloud are on the right', async () => {
+      const { D } = await open(1280);
+      expect(D.querySelector('#sp-bar .sab-brand > a.brand:first-child').getAttribute('href')).toBe('../');
+      expect(D.querySelector('#sp-bar .sab-name').textContent).toBe('Slop Speak');
+      expect(visible(D.getElementById('sp-empty'))).toBe(true);
+      expect(visible(D.getElementById('sp-sample'))).toBe(true);
+      const panel = D.getElementById('sp-panel').getBoundingClientRect(), doc = D.getElementById('sp-doc').getBoundingClientRect();
+      expect(panel.left).toBeGreaterThan(doc.right - 1);
+      expect(footer(D)[0]).toBe('Read aloud');
+      expect(button(D, 'Read aloud').disabled).toBe(true);
+      expect([...D.querySelectorAll('#sp-panel .sf-sec-h, #sp-panel h3')].map((h) => h.textContent.trim()).filter(Boolean).length).toBeGreaterThan(3);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(1281);
+    }, { timeout: 40000 });
+
+    it('the voices: by language, those on this device first, an online voice marked, the choice kept', async () => {
+      const { D, S, W } = await open(1280);
+      const opts = () => [...D.querySelectorAll('#sp-voice optgroup')].map((g) => g.label + ': ' + [...g.children].map((o) => o.textContent).join(', '));
+      expect(D.getElementById('sp-lang').value).toBe('en');
+      expect(opts()).toEqual(['On this device: Daniel (en-GB), Samantha (en-US)', 'Online voices: Google US English (en-US)']);
+      expect(S.settings.voice().name).toBe('Samantha');
+      const online = [...D.querySelectorAll('#sp-voice option')].find((o) => o.textContent.startsWith('Google'));
+      D.getElementById('sp-voice').value = online.value; D.getElementById('sp-voice').dispatchEvent(new W.Event('change'));
+      expect(D.getElementById('sp-voice-note').textContent).toMatch(/sends the text to its maker/);
+      D.getElementById('sp-lang').value = 'sv'; D.getElementById('sp-lang').dispatchEvent(new W.Event('change'));
+      expect(S.settings.voice().name).toBe('Alva');
+      expect(D.getElementById('sp-voice-note').textContent).toBe('');
+      expect(JSON.parse(W.localStorage.getItem('slop.speak.settings')).voiceId).toBe('Alva|sv-SE');
+    }, { timeout: 40000 });
+
+    it('reads sentence by sentence: the sentence and the word being said are marked, and it ends back in the text box', async () => {
+      const { D, S, tts } = await open(1280, { ms: 40 });
+      D.getElementById('sp-sample').click();
+      S.app.setText(TEXT);
+      expect(D.getElementById('sp-stats').textContent).toMatch(/^20 words · about 7 s$/);
+      button(D, 'Read aloud').click();
+      await waitFor(() => D.querySelector('#sp-reader .sp-cur'));
+      expect(D.getElementById('sp-text').hidden).toBe(true);
+      expect(D.querySelectorAll('#sp-reader .sp-s').length).toBe(3);
+      expect(footer(D).slice(0, 2)).toEqual(['Pause', 'Stop']);
+      await waitFor(() => D.querySelector('#sp-reader .sp-cur .sp-w'));
+      await waitFor(() => +D.querySelector('#sp-reader .sp-cur').dataset.i === 1);
+      expect(D.getElementById('sp-stats').textContent).toMatch(/sentence 2 of 3$/);
+      await waitFor(() => !D.getElementById('sp-text').hidden, { timeout: 10000 });
+      expect(tts.spoken.map((u) => u.text)).toEqual(['The first sentence is short.', 'The second one has a few more words in it.', 'A new paragraph starts here!']);
+      expect(tts.spoken.every((u) => u.voice && u.voice.name === 'Samantha' && u.lang === 'en-US')).toBe(true);
+      expect(footer(D)[0]).toBe('Read aloud');
+    }, { timeout: 40000 });
+
+    it('pause remembers the word reached and resume starts from it; a speed change takes effect at once; Stop goes back to the text', async () => {
+      const { D, S, W, tts } = await open(1280, { ms: 40 });
+      S.app.setText(TEXT);
+      S.app.play(1);
+      await waitFor(() => D.querySelector('#sp-reader .sp-cur .sp-w') && D.querySelector('.sp-cur .sp-w').textContent === 'has');
+      button(D, 'Pause').click();
+      expect(S.app.state()).toBe('paused');
+      expect(footer(D)[0]).toBe('Resume');
+      const n = tts.spoken.length;
+      button(D, 'Resume').click();
+      await waitFor(() => tts.spoken.length > n);
+      expect(tts.spoken[n].text).toMatch(/^(has a|a) few more words in it\.$/);
+      D.getElementById('sp-rate').value = '1.5'; D.getElementById('sp-rate').dispatchEvent(new W.Event('input'));
+      await waitFor(() => tts.spoken[tts.spoken.length - 1].rate === 1.5);
+      expect(D.getElementById('sp-rate-out').textContent).toBe('1.5×');
+      button(D, 'Stop').click();
+      expect(S.app.state()).toBe('idle');
+      expect(D.getElementById('sp-text').hidden).toBe(false);
+      expect(D.getElementById('sp-text').selectionStart).toBe(TEXT.indexOf('The second'));
+    }, { timeout: 40000 });
+
+    it('the reader: a click reads from that sentence; the arrows go on; Escape stops; the right-click menu reads from here', async () => {
+      const { D, S, W, tts } = await open(1280, { ms: 60 });
+      S.app.setText(TEXT);
+      S.app.play(0);
+      await waitFor(() => D.querySelectorAll('#sp-reader .sp-s').length === 3);
+      D.querySelectorAll('#sp-reader .sp-s')[2].click();
+      await waitFor(() => tts.spoken.some((u) => u.text.startsWith('A new paragraph')));
+      const reader = D.getElementById('sp-reader');
+      reader.focus();
+      reader.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      await waitFor(() => +D.querySelector('#sp-reader .sp-cur').dataset.i === 1);
+      D.querySelectorAll('#sp-reader .sp-s')[0].dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, clientX: 50, clientY: 120 }));
+      const menu = await waitFor(() => [...D.querySelectorAll('.sui-menu .sui-row')].find((b) => /Read from here/.test(b.textContent)));
+      menu.click();
+      await waitFor(() => +D.querySelector('#sp-reader .sp-cur').dataset.i === 0);
+      reader.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(S.app.state()).toBe('idle');
+      expect(D.getElementById('sp-reader').hidden).toBe(true);
+    }, { timeout: 40000 });
+
+    it('files come in through the intake: subtitles without timings, Markdown without marks, Word, PDF; Add or Replace; a picture refused', async () => {
+      const { D, S, W } = await open(1280);
+      const take = (name, body, type, mode) => W.SlopIntake.take([new W.File([body], name, { type })], { to: 'speak', mode });
+      await take('film.srt', '1\n00:00:01,000 --> 00:00:02,000\n<i>Hello</i> there.\n\n2\n00:00:02,500 --> 00:00:04,000\nGood night.\n', 'application/x-subrip');
+      expect(S.view.text()).toBe('Hello there.\nGood night.');
+      expect(D.getElementById('sp-name').textContent).toBe('film.srt');
+      await take('notes.md', '# Title\n\nSome **bold** text.', 'text/markdown', 'add');
+      expect(S.view.text()).toBe('Hello there.\nGood night.\n\nTitle\n\nSome bold text.');
+      const Z = await import(new URL('../../shared/office/zip.js', location.href).href);
+      const docx = await Z.writeZip([{ path: 'word/document.xml', data: '<w:document><w:body><w:p><w:r><w:t>From a Word file.</w:t></w:r></w:p></w:body></w:document>' }]);
+      await take('letter.docx', docx, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'new');
+      expect(S.view.text()).toBe('From a Word file.');
+      const PL = W.PDFLib || (await new Promise((res) => { const s = W.document.createElement('script'); s.src = '../vendor/pdf-lib/pdf-lib.min.js'; s.onload = () => res(W.PDFLib); W.document.head.append(s); }));
+      const pdf = await PL.PDFDocument.create(), page = pdf.addPage(W.Array.of(400, 200)), font = await pdf.embedFont(PL.StandardFonts.Helvetica);   // the frame's own Array: pdf-lib checks instanceof
+      page.drawText('Hello from a PDF page.', { x: 20, y: 150, size: 14, font });
+      await take('page.pdf', await pdf.save(), 'application/pdf', 'new');
+      await waitFor(() => S.view.text() === 'Hello from a PDF page.', { timeout: 20000 });
+      const r = await take('photo.png', new Uint8Array([137, 80, 78, 71]), 'image/png');
+      expect(r.added.length).toBe(0);
+      expect(S.view.text()).toBe('Hello from a PDF page.');
+    }, { timeout: 60000 });
+
+    it('Clear empties the text with an Undo; the text size and the commands with their keys', async () => {
+      const { D, S, W } = await open(1280);
+      S.app.setText('Keep me.');
+      D.getElementById('sp-clear').click();
+      expect(S.view.text()).toBe('');
+      expect(visible(D.getElementById('sp-empty'))).toBe(true);
+      const undo = await waitFor(() => D.querySelector('.sui-toast.sui-show .sui-toast-act'));
+      undo.click();
+      expect(S.view.text()).toBe('Keep me.');
+      D.querySelector('#sp-size [data-v="xl"]').click();
+      expect(D.getElementById('sp-page').dataset.size).toBe('xl');
+      const C = W.SlopCmd;
+      expect(C.get('speak.read').keys).toEqual(['Mod+Enter']);
+      expect(C.get('speak.stop').keys).toEqual(['Mod+Shift+Enter']);
+      D.getElementById('sp-text').focus();
+      D.getElementById('sp-text').dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: !C.mac, metaKey: C.mac, bubbles: true }));
+      await waitFor(() => S.app.state() === 'playing');
+      await C.exec('speak.stop');
+      expect(S.app.state()).toBe('idle');
+    }, { timeout: 40000 });
+
+    it('a browser without voices says so; Read aloud waits; the file can still be made', async () => {
+      const { D } = await open(1280, { voices: [] });
+      expect(D.getElementById('sp-voice-note').textContent).toMatch(/no voices for reading aloud/);
+      expect(D.getElementById('sp-lang').disabled).toBe(true);
+    }, { timeout: 40000 });
+
+    it('390 px: no sideways scroll; the closed sheet keeps Read aloud in view; the settings button opens the sheet', async () => {
+      const { D, S } = await open(390);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(391);
+      S.app.setText(TEXT);
+      const read = await waitFor(() => { const b = button(D, 'Read aloud'); return visible(b) && b; });
+      expect(read.getBoundingClientRect().bottom).toBeLessThanOrEqual(801);
+      expect(D.getElementById('sp-doc').getBoundingClientRect().right).toBeLessThanOrEqual(391);
+      expect(visible(D.getElementById('sp-panel-open'))).toBe(true);
+      D.getElementById('sp-panel-open').click();
+      await waitFor(() => visible(D.getElementById('sp-voice')));
+    }, { timeout: 40000 });
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

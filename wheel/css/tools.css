@@ -1,0 +1,63 @@
+/* Slop Wheel: the other tools' results (coins, dice, numbers, teams), the history card and the winner pop. A new result
+   pops in (.is-new); with "reduce motion" set in the system nothing moves, it simply shows. Colours: the --sl-* tokens. */
+.wh-coins, .wh-dice, .wh-nums { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; min-height: 140px; align-items: center; padding: 12px 0; }
+.wh-coin { width: 132px; height: 132px; border-radius: 50%; display: grid; place-items: center; text-align: center; padding: 10px;
+  background: var(--wh-accent); color: var(--wh-on-accent); border: 4px solid color-mix(in srgb, var(--wh-on-accent) 35%, var(--wh-accent));
+  box-shadow: inset 0 0 0 8px color-mix(in srgb, var(--wh-on-accent) 12%, transparent); font-weight: 800; font-size: 18px; overflow-wrap: anywhere; }
+.wh-coin.is-tails { background: var(--wh-panel); color: var(--wh-fg); border-color: var(--wh-line); box-shadow: inset 0 0 0 8px color-mix(in srgb, var(--wh-fg) 8%, transparent); }
+.wh-coin.is-idle { background: var(--wh-panel); color: var(--wh-dim); border-style: dashed; border-color: var(--wh-line); box-shadow: none; font-weight: 600; font-size: 14px; }
+.wh-coins:has(.wh-coin:nth-child(3)) .wh-coin { width: 96px; height: 96px; font-size: 14px; }
+.wh-tally, .wh-total { text-align: center; font-size: 15px; font-weight: 600; min-height: 1.4em; }
+.wh-total { font-size: 22px; }
+.wh-die { width: 84px; height: 84px; border-radius: 16px; background: var(--wh-panel); color: var(--wh-fg); border: 2px solid var(--wh-line);
+  display: grid; place-content: center; justify-items: center; gap: 2px; box-shadow: 0 3px 0 var(--wh-line); }
+.wh-die.is-pips { grid-template: repeat(3, 1fr) / repeat(3, 1fr); place-content: stretch; place-items: center; padding: 12px; }
+.wh-pip { width: 14px; height: 14px; border-radius: 50%; background: var(--wh-fg); }
+.wh-pip.is-off { visibility: hidden; }
+.wh-die-n { font-size: 30px; font-weight: 800; line-height: 1; }
+.wh-die-s { font-size: 11px; color: var(--wh-dim); }
+.wh-num { font-size: clamp(48px, 14vw, 120px); font-weight: 800; line-height: 1; overflow-wrap: anywhere; text-align: center; }
+.wh-num.is-idle { color: var(--wh-dim); }
+.wh-nums.is-many { gap: 8px; }
+.wh-nums.is-many .wh-num { font-size: 22px; min-width: 64px; padding: 10px 12px; border-radius: 10px; background: var(--wh-panel); border: 1px solid var(--wh-line); }
+.wh-teams { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; width: 100%; }
+.wh-team { background: var(--wh-panel); border: 1px solid var(--wh-line); border-top: 4px solid var(--wh-accent); border-radius: var(--wh-radius); padding: 12px 14px; }
+.wh-team-h { font-size: 15px; display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.wh-team-n { font-weight: 400; font-size: 12.5px; color: var(--wh-dim); }
+.wh-team-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.wh-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.is-new > * { animation: wh-pop .42s cubic-bezier(.2, 1.4, .4, 1) both; }
+.wh-coins.is-new .wh-coin { animation: wh-flip .7s cubic-bezier(.3, 1.3, .5, 1) both; }
+.wh-dice.is-new .wh-die { animation: wh-roll .5s cubic-bezier(.3, 1.4, .5, 1) both; }
+@keyframes wh-pop { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes wh-flip { 0% { transform: perspective(400px) rotateY(0) translateY(0); } 50% { transform: perspective(400px) rotateY(900deg) translateY(-40px); } 100% { transform: perspective(400px) rotateY(1800deg); } }
+@keyframes wh-roll { 0% { transform: rotate(-200deg) scale(.5); opacity: 0; } 100% { transform: none; opacity: 1; } }
+
+/* the history */
+.wh-hist { background: var(--wh-panel); border: 1px solid var(--wh-line); border-radius: var(--wh-radius); padding: 14px; display: grid; gap: 10px; }
+.wh-hist-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.wh-hist-head h2 { font-size: 16px; flex: 1 1 auto; }
+.wh-hist-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 280px; overflow-y: auto; }
+.wh-hist-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 4px 12px; align-items: baseline; padding: 6px 4px; border-top: 1px solid color-mix(in srgb, var(--wh-line) 50%, transparent); }
+.wh-hist-row:first-child { border-top: 0; }
+.wh-hist-at { font-size: 12px; color: var(--wh-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wh-hist-tool { font-size: 12px; font-weight: 700; }
+.wh-hist-text { overflow-wrap: anywhere; }
+.wh-hist-title { color: var(--wh-dim); }
+.wh-hist-title::after { content: ' ·'; }
+@media (max-width: 520px) { .wh-hist-row { grid-template-columns: auto minmax(0, 1fr); } .wh-hist-text { grid-column: 1 / -1; } }
+@media (pointer: coarse) { .wh-hist-head .sui-btn { min-height: 44px; } }
+
+/* the winner pop (js/winner.js) and the confetti */
+.sui-dlg.wh-win { width: min(440px, 100%); animation: wh-pop .45s cubic-bezier(.2, 1.5, .4, 1); }
+.wh-win-body { display: grid; gap: 8px; text-align: center; padding: 8px 0 4px; }
+.wh-win-title { color: var(--s-dim, var(--wh-dim)); font-size: 14px; overflow-wrap: anywhere; }
+.wh-win-name { font-size: clamp(26px, 7vw, 40px); font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.wh-win-note { color: var(--s-dim, var(--wh-dim)); font-size: 13px; }
+.wh-win-note:empty { display: none; }
+.wh-win .sui-foot { flex-wrap: wrap; justify-content: center; }
+.wh-confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 2147483000; }
+@media (prefers-reduced-motion: reduce) {
+  .is-new > *, .wh-coins.is-new .wh-coin, .wh-dice.is-new .wh-die, .sui-dlg.wh-win { animation: none; }
+}
+.sui-dlg.wh-win.wh-still { animation: none; }

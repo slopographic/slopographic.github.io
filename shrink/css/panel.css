@@ -1,0 +1,17 @@
+/* Slop Shrink: the settings inside the right panel (the shared .sf-* controls, shared/frame/frame.css), the Plan's marks
+ * and the panel's foot. Colours: the theme's --sl-* tokens through the page's --sk-* names (css/shrink.css). */
+.sk-goal { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.sk-goal .sui-btn { padding: 6px 2px; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 0; }
+.sk-group .sf-field + .sf-field, .sk-group .sf-field + .sk-check, .sk-group .sf-note + .sf-field { margin-top: 8px; }
+.sk-group .sf-note { margin-top: 6px; }
+.sk-group select, .sk-group input[type="number"] { width: 100%; }
+.sk-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; min-height: 30px; padding-top: 6px; }
+.sk-check input { accent-color: var(--sk-accent); width: 16px; height: 16px; margin: 2px 0 0; flex: none; }
+.sk-reset { margin-top: 10px; }
+.sk-plan-bad .sf-note { color: var(--sk-bad); font-weight: 600; }
+.sk-plan-warn .sf-row:nth-child(5) .sf-val { color: var(--sk-warn); font-weight: 600; }
+@media (pointer: coarse) {
+  .sk-goal .sui-btn, .sk-row-del { min-height: var(--slop-hit, 44px); }
+  .sk-check { min-height: var(--slop-hit, 44px); align-items: center; padding-top: 0; }
+}
+@media (max-width: 380px) { .sk-goal { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

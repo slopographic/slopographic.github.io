@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Audio: open, select, edit, effects, join, save, keys and the phone layout</title>
+<style>body { margin: 0; } iframe { width: 1280px; height: 860px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script>
+// Covers: audio/index.html, audio/css/audio.css, audio/css/wave.css, audio/css/panel.css, audio/i18n/index.js
+// Covers: audio/js/state.js, audio/js/jobs.js, audio/js/render.js, audio/js/player.js, audio/js/wave-draw.js, audio/js/wave.js, audio/js/edit.js
+// Covers: audio/js/export.js, audio/js/io.js, audio/js/fx-panel.js, audio/js/panel.js, audio/js/toolbar.js, audio/js/main.js, audio/js/commands.js, audio/js/ai-commands.js
+const { describe, it, expect, waitFor } = SlopTest;
+let W, D, A;
+const fr = document.getElementById('app');
+async function open(width = 1280) {
+  try { if (W && W.SlopAudio) W.SlopAudio.app.close(); } catch (e) { /* not loaded */ }   // no "leave with edits not saved?"
+  localStorage.clear(); SlopTest.english();   // the checks read the English copy (a build may start in another language)
+  const before = fr.contentDocument;   // the page there now: wait for the new one, not this
+  fr.style.width = width + 'px';
+  fr.src = '../../audio/index.html?t=' + Date.now();
+  await waitFor(() => { try { const w = fr.contentWindow; return fr.contentDocument !== before && w.SlopAudio && w.SlopAudio.app && w.document.body.classList.contains('ready') && w.document.getElementById('au-download') && w.document.querySelector('#au-bar .sab-btn'); } catch (e) { return false; } }, { timeout: 30000 });
+  W = fr.contentWindow; D = W.document; A = W.SlopAudio;
+}
+const $ = (id) => D.getElementById(id);
+const S = () => A.state;
+const visible = (n) => !!n && n.getBoundingClientRect().width > 0 && n.getBoundingClientRect().height > 0;
+/** A WAV file of a sine (or noise with a tone) made with the app's own encoder. */
+function wav(name, { sec = 2, rate = 44100, ch = 2, hz = 440, amp = 0.5, noise = 0 } = {}) {
+  const n = Math.round(sec * rate), chans = [];
+  let seed = 9;
+  for (let c = 0; c < ch; c++) chans.push(Float32Array.from({ length: n }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / rate) + (noise ? ((seed = (seed * 16807) % 2147483647) / 1073741823.5 - 1) * noise : 0)));
+  return new W.File([A.wav.encode(chans, rate, 16)], name, { type: 'audio/wav' });
+}
+const take = (files, mode) => A.app.open(files, mode);
+const peak = (d) => A.dsp.peak(A.doc.read(d, 0, d.len));
+const rms = (x, a, b) => { let s = 0; for (let i = a; i < b; i++) s += x[i] * x[i]; return Math.sqrt(s / (b - a)); };
+function drag(el, from, to) {
+  const r = el.getBoundingClientRect(), at = (f) => ({ clientX: r.left + f * r.width, clientY: r.top + r.height / 2, pointerId: 7, pointerType: 'mouse', button: 0, bubbles: true });
+  el.dispatchEvent(new W.PointerEvent('pointerdown', at(from)));
+  el.dispatchEvent(new W.PointerEvent('pointermove', at((from + to) / 2)));
+  el.dispatchEvent(new W.PointerEvent('pointermove', at(to)));
+  el.dispatchEvent(new W.PointerEvent('pointerup', at(to)));
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+const key = (target, k, o = {}) => target.dispatchEvent(new W.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, o)));
+
+describe('Slop Audio: before and after a file', () => {
+  it('before a file: what it does, Open alone in the header, the panel on the right with Download at its foot', async () => {
+    await open();
+    expect(visible($('au-empty'))).toBe(true);
+    expect($('au-editor').hidden).toBe(true);
+    expect([...D.querySelectorAll('#au-bar .sab-actions button')].map((b) => b.textContent.trim())).toEqual(['Open audio…']);
+    const dl = $('au-download');
+    expect($('au-panel').contains(dl) && dl.disabled).toBe(true);
+    expect($('au-panel').getBoundingClientRect().left).toBeGreaterThan($('au-empty').getBoundingClientRect().right - 1);
+    expect(D.querySelectorAll('#au-panel .au-group').length).toBe(1);
+  }, { timeout: 40000 });
+
+  it('a 48 kHz WAV opens at its own rate; the wave is drawn; the panel shows Selection, Effect, Files and Save as', async () => {
+    const r = await take([wav('tone.wav', { sec: 3, rate: 48000 })]);
+    expect(r.added.length).toBe(1);
+    expect(S().doc.rate).toBe(48000);
+    expect(S().doc.len).toBe(144000);
+    expect(S().doc.ch).toBe(2);
+    expect(visible($('au-wave')) && $('au-empty').hidden).toBe(true);
+    await waitFor(() => $('au-time').textContent === '0:00.000 / 0:03.000');
+    const cv = $('au-wave'), x = cv.getContext('2d'), mid = Math.round(cv.height * 0.6), low = cv.height - 3;
+    await waitFor(() => { const a = x.getImageData(cv.width / 2, mid, 1, 1).data, b = x.getImageData(cv.width / 2, low, 1, 1).data; return a.join() !== b.join(); });
+    const heads = [...D.querySelectorAll('#au-panel .sf-sec-h, #au-panel h3')].map((h) => h.textContent.trim()).filter(Boolean);
+    for (const h of ['Selection', 'Effect', 'Files', 'Save as']) expect(heads).toContain(h);
+    expect($('au-download').textContent).toBe('Download MP3');
+    expect($('au-download').disabled).toBe(false);
+    expect($('au-name').value).toBe('tone');
+  }, { timeout: 40000 });
+
+  it('a drag on the wave selects; the fields follow; a typed time moves an edge; a wrong one is marked', async () => {
+    drag($('au-wave'), 0.25, 0.5);
+    const len = S().doc.len, s = S().sel;
+    expect(Math.abs(s.a - len * 0.25)).toBeLessThan(len / 200);
+    expect(Math.abs(s.b - len * 0.5)).toBeLessThan(len / 200);
+    expect($('au-sel-a').value).toBe(A.time.clock(s.a / 48000));
+    expect($('au-download').textContent).toBe('Download MP3');
+    $('au-sel-a').value = '0:00.5'; $('au-sel-a').dispatchEvent(new W.Event('change'));
+    expect(S().sel.a).toBe(24000);
+    $('au-sel-b').value = 'soon'; $('au-sel-b').dispatchEvent(new W.Event('change'));
+    expect($('au-sel-b').getAttribute('aria-invalid')).toBe('true');
+    expect($('au-selinfo').textContent).toMatch(/^Selected 0:00\.500 to /);
+  }, { timeout: 40000 });
+});
+
+describe('Slop Audio: edits, Undo and Redo', () => {
+  it('cut, undo, redo, paste, delete, trim and silence: each one step, the lengths right', async () => {
+    await take([wav('three.wav', { sec: 3, rate: 44100 })], 'new');
+    const R = 44100;
+    S().setSel(R, 2 * R);
+    $('au-cut').click(); await settle();
+    expect(S().doc.len).toBe(2 * R);
+    expect(S().sel).toBe(null);
+    $('au-undo').click();
+    expect(S().doc.len).toBe(3 * R);
+    expect(S().sel).toEqual({ a: R, b: 2 * R });
+    $('au-redo').click();
+    expect(S().doc.len).toBe(2 * R);
+    S().setCursor(0);
+    await A.edit.paste();
+    expect(S().doc.len).toBe(3 * R);
+    expect(S().sel).toEqual({ a: 0, b: R });
+    S().setSel(0, R / 2); $('au-del').click(); await settle();
+    expect(S().doc.len).toBe(2.5 * R);
+    S().setSel(R / 2, R); await A.edit.silence();
+    expect(A.dsp.peak(A.doc.read(S().doc, R / 2, R))).toBe(0);
+    S().setSel(0, R); $('au-trim').click(); await settle();
+    expect(S().doc.len).toBe(R);
+    expect(S().undoLabel).toBe('Trim');
+    expect($('au-undo').title).toBe('Undo (Ctrl+Z)');
+  }, { timeout: 40000 });
+
+  it('effects through the panel: volume, normalise, a fade on the first seconds, reverse, speed with the pitch kept', async () => {
+    await take([wav('soft.wav', { sec: 2, ch: 1, amp: 0.25 })], 'new');
+    A.fx.set('gain', { db: 6 });
+    expect($('au-fx-where').textContent).toMatch(/^Works on the whole file/);
+    $('au-fx-apply').click();
+    await waitFor(() => S().canUndo);
+    expect(Math.abs(peak(S().doc) - 0.25 * 1.995)).toBeLessThan(0.01);
+    await A.edit.normalise(-1);
+    expect(Math.abs(20 * Math.log10(peak(S().doc)) + 1)).toBeLessThan(0.01);
+    A.fx.set('fade_in', { len: 0.5, curve: 'linear' });
+    expect($('au-fx-where').textContent).toBe('Fades the first 0.5 s. Select a part to fade that instead.');
+    await A.edit.apply('fade_in', A.fx.values('fade_in'));
+    expect(S().sel).toEqual({ a: 0, b: 22050 });
+    const first = A.doc.read(S().doc, 0, 100)[0];
+    expect(Math.abs(first[0])).toBeLessThan(1e-6);
+    await A.edit.reverse();
+    expect(Math.abs(A.doc.read(S().doc, 22049, 22050)[0][0])).toBeLessThan(1e-6);
+    S().setSel(null);
+    await A.edit.speed({ speed: 2, keepPitch: true });
+    expect(Math.abs(S().doc.len - 44100)).toBeLessThan(4);
+    await expect(A.edit.speed({ speed: 1 })).rejects(/change nothing/);
+  }, { timeout: 60000 });
+
+  it('the equaliser (an OfflineAudioContext) turns the treble down; noise reduction takes the hiss down and keeps the tone', async () => {
+    await take([wav('bright.wav', { sec: 1, ch: 1, hz: 9000, amp: 0.5 })], 'new');
+    const before = rms(A.doc.read(S().doc, 0, S().doc.len)[0], 2000, 40000);
+    A.fx.set('eq', A.eq.PRESETS.warm);
+    expect($('au-eq-preset').value).toBe('warm');
+    await A.edit.eq(A.fx.values('eq'));
+    const after = rms(A.doc.read(S().doc, 0, S().doc.len)[0], 2000, 40000);
+    expect(20 * Math.log10(after / before)).toBeLessThan(-2.5);
+    const n = 2 * 44100, x = new Float32Array(n);   // half a second of hiss alone, then a tone over it
+    let seed = 5;
+    for (let i = 0; i < n; i++) x[i] = ((seed = (seed * 16807) % 2147483647) / 1073741823.5 - 1) * 0.05 + (i >= n / 4 ? 0.3 * Math.sin((2 * Math.PI * 500 * i) / 44100) : 0);
+    await take([new W.File([A.wav.encode([x], 44100, 16)], 'hiss.wav', { type: 'audio/wav' })], 'new');
+    S().setSel(0, 44100 / 2);
+    await A.edit.learnNoise();
+    expect($('au-nr-note').textContent).toMatch(/^Using the noise learned from 0:00\.0 to 0:00\.5/);
+    S().setSel(null);
+    const x0 = A.doc.read(S().doc, 0, S().doc.len)[0], hiss = rms(x0, 2000, n / 4 - 2000), tone = rms(x0, n / 2, n - 2000);
+    await A.edit.denoise({ amount: 18, sensitivity: 2 });
+    const x1 = A.doc.read(S().doc, 0, S().doc.len)[0];
+    expect(x1.length).toBe(x0.length);
+    expect(20 * Math.log10(rms(x1, 2000, n / 4 - 2000) / hiss)).toBeLessThan(-10);
+    expect(Math.abs(rms(x1, n / 2, n - 2000) / tone - 1)).toBeLessThan(0.1);
+  }, { timeout: 60000 });
+});
+
+describe('Slop Audio: joining files and saving', () => {
+  it('a second file is joined after a second of silence, listed under Files, and moved before the first', async () => {
+    await take([wav('one.wav', { sec: 1 })], 'new');
+    $('au-between').value = 'gap1'; $('au-between').dispatchEvent(new W.Event('change'));
+    await take([wav('two.wav', { sec: 0.5, hz: 880 })], 'add');
+    expect(S().doc.len).toBe(Math.round(2.5 * 44100));
+    const names = () => [...D.querySelectorAll('#au-parts .au-part-name')].map((n) => n.textContent);
+    expect(names()).toEqual(['one.wav', 'two.wav']);
+    D.querySelector('#au-parts li:nth-child(2) .au-part-btn').click();
+    await waitFor(() => names()[0] === 'two.wav');
+    expect(S().undoLabel).toBe('Move a file earlier');
+    D.querySelector('#au-parts li:nth-child(1) .au-part-pick').click();
+    expect(S().sel.b - S().sel.a).toBe(Math.round(1.5 * 44100));
+  }, { timeout: 40000 });
+
+  it('WAV and MP3 of the whole file and of the selection; Save to Slop Drive; Open in… lists the apps that take audio', async () => {
+    await take([wav('song.wav', { sec: 2 })], 'new');
+    A.panel.setSave({ format: 'wav', depth: '16', part: 'all' });
+    expect($('au-download').textContent).toBe('Download WAV');
+    const w = await A.out.make();
+    const u = new Uint8Array(await w.blob.arrayBuffer());
+    expect(String.fromCharCode(...u.subarray(0, 4))).toBe('RIFF');
+    expect(u.length).toBe(44 + 2 * 44100 * 2 * 2);
+    expect(w.name).toBe('song.wav');
+    S().setSel(0, 44100);
+    A.panel.setSave({ format: 'mp3', kbps: '128', part: 'sel', name: 'half' });
+    expect($('au-download').textContent).toBe('Download the selection as MP3');
+    const m = await A.out.make();
+    const mb = new Uint8Array(await m.blob.arrayBuffer());
+    expect(mb[0]).toBe(0xff);
+    expect(m.name).toBe('half.mp3');
+    expect(mb.length).toBeGreaterThan(15000); expect(mb.length).toBeLessThan(20000);
+    const d = await A.out.toDrive();
+    expect(!!d.id).toBe(true);
+    const items = A.out.openInItems();
+    expect(items.some((i) => i.to === 'transcribe')).toBe(true);
+    expect(items.some((i) => i.save)).toBe(true);
+  }, { timeout: 60000 });
+
+  it('a ringtone: 30 s from the playhead, the selection saved with soft ends; an M4R longer than 40 s is warned about', async () => {
+    await take([wav('long.wav', { sec: 45, ch: 1, amp: 0.1 })], 'new');
+    A.panel.setSave({ format: 'm4r', part: 'all' });
+    expect($('au-save-note').textContent).toMatch(/at most 40 seconds/);
+    S().setCursor(30 * 44100);
+    $('au-ring').click(); await settle();
+    expect(S().sel).toEqual({ a: 15 * 44100, b: 45 * 44100 });
+    expect(A.panel.saveSettings().part).toBe('sel');
+    expect(A.panel.saveSettings().ends).toBe(true);
+    expect($('au-save-note').textContent).toMatch(/video engine/);
+  }, { timeout: 40000 });
+});
+
+describe('Slop Audio: keys, commands and refusals', () => {
+  it('Space plays and pauses where it is; the wave\'s arrows move the playhead, Shift selects; Ctrl+Z undoes', async () => {
+    await take([wav('keys.wav', { sec: 4 })], 'new');
+    const wave = $('au-wave');
+    wave.focus();
+    key(wave, ' ', { code: 'Space' });
+    await waitFor(() => A.player.playing());
+    await new Promise((r) => setTimeout(r, 300));
+    key(wave, ' ', { code: 'Space' });
+    expect(A.player.playing()).toBe(false);
+    expect(S().cursor).toBeGreaterThan(0);
+    S().setCursor(0);
+    key(wave, 'ArrowRight');
+    expect(S().cursor).toBeGreaterThan(0);
+    key(wave, 'ArrowRight', { shiftKey: true });
+    expect(!!S().sel).toBe(true);
+    await A.edit.reverse();
+    key(D.body, 'z', { ctrlKey: true });
+    expect(S().canUndo).toBe(false);
+  }, { timeout: 40000 });
+
+  it('Ctrl+K has the commands; the assistant\'s tools select, trim and report the state', async () => {
+    const C = W.SlopCmd;
+    expect(C.get('audio.play').keys).toEqual(['Space']);
+    expect(C.get('audio.download').keys).toContain('Mod+Enter');
+    await C.prepare();
+    const tools = C.list().filter((c) => c.args && c.id.startsWith('audio.ai.')).map((c) => c.tool);
+    for (const tl of ['new_audio', 'add_audio', 'select_range', 'edit_selection', 'fade', 'change_volume', 'change_speed', 'equalise', 'reduce_noise', 'export_audio']) expect(tools).toContain(tl);
+    let r = await C.exec('audio.ai.select-range', { start: 1, end: 2.5 });
+    expect(r.ok).toBe(true);
+    r = await C.exec('audio.ai.edit-selection', { action: 'trim' });
+    expect(r.ok).toBe(true);
+    expect(C.state().seconds).toBe(1.5);
+    const bad = await C.exec('audio.ai.select-range', { start: 3, end: 1 });
+    expect(bad.ok).toBe(false);
+  }, { timeout: 40000 });
+
+  it('a file that is not sound is refused by name; a broken MP3 is said to be unreadable', async () => {
+    const txt = new W.File(['just words'], 'notes.txt', { type: 'text/plain' });
+    let r = await take([txt], 'add');
+    expect(r.added.length).toBe(0);
+    expect(r.skipped[0].reason).toMatch(/notes\.txt/);
+    const junk = new W.File([new Uint8Array(4000).fill(7)], 'broken.mp3', { type: 'audio/mpeg' });
+    r = await take([junk], 'new');
+    expect(r.skipped[0].reason).toMatch(/cannot read the sound of broken\.mp3/);
+    expect(S().name).toBe('keys');
+  }, { timeout: 40000 });
+});
+
+describe('Slop Audio: on a phone', () => {
+  it('390 px: no sideways scroll, the closed sheet keeps Download in reach, and the button opens the whole sheet', async () => {
+    await open(390);
+    await take([wav('phone.wav', { sec: 2 })]);
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(391);
+    const dl = $('au-download');
+    await waitFor(() => visible(dl));
+    expect(dl.getBoundingClientRect().bottom).toBeLessThanOrEqual(861);
+    expect(visible($('au-panel-open'))).toBe(true);
+    const onScreen = (n) => visible(n) && n.getBoundingClientRect().top >= 0 && n.getBoundingClientRect().bottom <= 860;
+    $('au-panel-open').click();
+    await waitFor(() => onScreen($('au-sel-a')));
+    const tools = [...D.querySelectorAll('#au-tools .au-tb')].filter(visible);
+    expect(tools.every((b) => b.getBoundingClientRect().right <= 391)).toBe(true);
+  }, { timeout: 40000 });
+});
+SlopTest.run();
+</script>
+</body>
+</html>

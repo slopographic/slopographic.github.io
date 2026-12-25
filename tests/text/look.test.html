@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Text: the look (1280 and 390 wide), the draft kept, the assistant's commands</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; height: 844px; }</style></head>
+<body>
+<script src="../harness.js"></script>
+<script>
+// Covers: text/index.html, text/css/text.css, text/css/view.css, text/js/main.js, text/js/panel.js, text/js/state.js
+// Covers: text/js/commands.js, text/js/ai-commands.js, text/js/editor.js, text/js/io.js, text/js/compare.js
+const { describe, it, expect, waitFor, run } = SlopTest;
+let F, W, D;
+async function open(width) {
+  document.querySelectorAll('iframe').forEach((f) => f.remove());
+  F = document.createElement('iframe');
+  F.style.width = width + 'px';
+  F.src = '../../text/index.html';
+  document.body.append(F);
+  await waitFor(() => { const d = F.contentDocument; return d && d.readyState === 'complete' && F.contentWindow.TX && F.contentWindow.TX.main && F.contentWindow.TX.main.ready && d.querySelector('header a.brand') && d.querySelector('#tx-copy'); }, { timeout: 30000 });
+  W = F.contentWindow; D = F.contentDocument;
+  await W.TX.main.ready;
+  return D;
+}
+const $ = (id) => D.getElementById(id);
+const box = (el) => el.getBoundingClientRect();
+async function type(text) { const ta = $('tx-text'); ta.value = text; ta.dispatchEvent(new W.Event('input', { bubbles: true })); W.TX.stats.paint(); }
+
+describe('Slop Text: the look', () => {
+  it('1280: Open… is the header\'s only action; the counts and the text in the view, the tools on the right with Copy text at their foot', async () => {
+    await open(1280);
+    expect(D.querySelector('#tx-bar .sab-name').textContent).toBe('Slop Text');
+    expect([...D.querySelectorAll('#tx-bar .sab-btn')].map((b) => b.textContent.trim()).filter(Boolean)).toEqual(['Open…']);
+    const view = box($('tx-view')), panel = box($('tx-panel'));
+    expect(panel.left).toBeGreaterThanOrEqual(view.right - 1);
+    expect([...$('tx-panel').querySelectorAll('.sf-h')].map((h) => h.textContent)).toEqual(['Change case', 'Lines', 'Clean up', 'Find and replace', 'Reading speed']);
+    const copy = $('tx-copy');
+    expect(copy.closest('#tx-panel')).toBeTruthy();
+    expect(copy.classList.contains('sui-primary')).toBe(true);
+    expect(box(copy).bottom).toBeLessThanOrEqual(844);
+    expect($('tx-view').contains($('tx-text'))).toBe(true);
+    expect(box($('tx-tiles')).top).toBeLessThan(box($('tx-text')).top);
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(1280);
+    expect(D.documentElement.getAttribute('data-theme')).toBeTruthy();
+  }, { timeout: 40000 });
+
+  it('390: no sideways scrolling; the counts and the text fill the page; Copy text stays at the bottom, the tools in the sheet', async () => {
+    await open(390);
+    await type('A phone test. It has two sentences.');
+    W.TX.panel.footer();
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    const ta = box($('tx-text')), tiles = box($('tx-tiles'));
+    expect(ta.left >= 0 && ta.right <= 390 && ta.width > 300).toBe(true);
+    expect(tiles.right).toBeLessThanOrEqual(390);
+    const copy = box($('tx-copy'));
+    expect(copy.bottom).toBeLessThanOrEqual(844);
+    expect(copy.top).toBeGreaterThan(500);
+    expect($('tx-copy').disabled).toBe(false);
+    const upper = box(D.querySelector('[data-case="upper"]'));
+    expect(upper.height === 0 || upper.top >= 844).toBe(true);   // the tools wait in the closed sheet
+    W.TX.main.frame().openSheet();
+    await waitFor(() => { const r = box(D.querySelector('[data-case="upper"]')); return r.height > 0 && r.top > 0 && r.bottom < 844 && r.right <= 390; });
+    D.querySelector('[data-case="upper"]').click();
+    expect($('tx-text').value).toBe('A PHONE TEST. IT HAS TWO SENTENCES.');
+    W.TX.main.frame().closeSheet();
+  }, { timeout: 40000 });
+
+  it('the text and the settings are kept: a reload brings them back', async () => {
+    await open(1280);
+    await type('Kept for later.');
+    W.TX.state.set({ read: 300 });
+    W.TX.state.touch();
+    W.SlopSession.flushAll();
+    await new Promise((r) => setTimeout(r, 400));
+    await open(1280);
+    expect($('tx-text').value).toBe('Kept for later.');
+    expect($('tx-wpm-read').value).toBe('300');
+    W.TX.state.set({ read: 238 });
+  }, { timeout: 60000 });
+});
+
+describe('Slop Text: the assistant\'s commands', () => {
+  it('new, add, case, lines, find and replace, counts, keywords, compare and save; app_state; Undo all', async () => {
+    await open(1280);
+    await type('original');
+    const C = W.SlopCmd;
+    await C.prepare();
+    const undoAll = C.checkpoint();
+    const ex = async (tool, args) => { const r = await C.exec('text.ai.' + tool.replace(/_/g, '-'), args); if (!r.ok) throw new Error(tool + ': ' + r.error); return r.value; };
+    expect(await ex('new_text', { text: 'pear\napple\npear', name: 'fruit.txt' })).toContain('3 words');
+    expect(W.TX.io.fileName()).toBe('fruit.txt');
+    await ex('edit_lines', { tool: 'dedupe' });
+    await ex('edit_lines', { tool: 'sort' });
+    expect($('tx-text').value).toBe('apple\npear');
+    await ex('add_text', { text: 'cherry' });
+    expect($('tx-text').value).toBe('apple\npear\ncherry');
+    $('tx-text').setSelectionRange(0, 0);
+    await ex('change_case', { case: 'upper' });
+    expect($('tx-text').value).toBe('APPLE\nPEAR\nCHERRY');
+    expect(await ex('find_replace', { find: 'p+', replace: '_', regex: true })).toContain('Replaced 2 matches');
+    expect($('tx-text').value).toBe('A_LE\n_EAR\nCHERRY');
+    const n = await ex('get_counts', {});
+    expect(n.words).toBe(3); expect(n.lines).toBe(3);
+    await ex('new_text', { text: 'Coffee and coffee beans, coffee cups.' });
+    const kw = await ex('get_keywords', { words: '1' });
+    expect(kw.rows[0]).toEqual({ term: 'coffee', count: 3, pct: 50 });
+    expect(await ex('compare_with', { text: 'Coffee and tea.' })).toEqual({ changed: 1, added: 0, removed: 0, same: false });
+    let got = null;
+    W.SlopUI.download = (b, name) => { got = name; };
+    expect(await ex('export_text', { to: 'download', name: 'coffee.txt' })).toContain('coffee.txt');
+    expect(got).toBe('coffee.txt');
+    const st = await C.state();
+    expect(st.app).toBe('Slop Text');
+    expect(st.counts.words).toBe(6);
+    expect(st.keywords.top[0].term).toBe('coffee');
+    undoAll();
+    expect($('tx-text').value).toBe('original');
+    W.TX.compare.open(false);
+  }, { timeout: 40000 });
+});
+run({ name: 'Slop Text: look' });
+</script>
+</body>
+</html>

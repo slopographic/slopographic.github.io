@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop adjustment layers: new, edit, hide, mask, merge down, autosave and PSD</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style>
+</head>
+<body>
+  <!-- Covers: photoslop/js/layers/adjust-layer.js, photoslop/js/core/composite.js,
+       photoslop/js/core/ops.js, photoslop/js/tools/state.js, photoslop/js/ui/menus.js, photoslop/js/ui/panels.js,
+       photoslop/js/ui/filter-dialog.js, photoslop/js/layers/fill-layer.js, photoslop/index.html -->
+  <script src="../harness.js"></script>
+  <script src="fresh-app.js"></script>
+  <script>
+  const { describe, it, expect, waitFor } = SlopTest;
+  let W, win;
+  /** The flattened document's [r, g, b] at x, y. */
+  const flat = (x, y) => [...W.flattenCanvas().getContext('2d').getImageData(x, y, 1, 1).data].slice(0, 3);
+  const dlg = () => [...win.document.querySelectorAll('.sui-dlg')].pop();
+  const dlgBtn = (label) => [...dlg().querySelectorAll('.sui-btn')].find((b) => b.textContent === label);
+  const frame = () => new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)));
+  const label = (id) => W.FILTER_BY_ID[id].name.replace('…', '');
+  /** A 20 × 10 document whose top layer is #336699 all over. */
+  function scene(name) {
+    W.newDocTab(20, 10, '#ffffff', name);
+    const c = W.mkCanvas(20, 10), g = W.cx(c); g.fillStyle = '#336699'; g.fillRect(0, 0, 20, 10);
+    return W.addLayer({ name: 'Blue', canvas: c }, 'Add Blue');
+  }
+  /** Moves the Brightness slider of the open dialog. */
+  async function slide(v) {
+    const r = dlg().querySelector(`input[type=range][aria-label="${W.FILTER_BY_ID.brightness.params[0].label}"]`);
+    r.value = String(v); r.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await frame();
+  }
+
+  describe('Adjustment layers', () => {
+    it('Layer ▸ New Adjustment Layer ▸ Invert changes what is below without touching its pixels, in one step', async () => {
+      ({ win, W } = await freshApp());
+      const blue = scene('Invert'), steps = W.Hist.idx;
+      const item = W.MENUS.find(([n]) => n === 'Layer')[1].find((it) => it && it.k === 'new_adjustment_layer').sub.find((it) => it.k === 'invert');
+      item.act();
+      const A = W.activeLayer();
+      expect([A.adj.id, W.UI.editMask, !!A.mask]).toEqual(['invert', true, true]);
+      expect(W.Hist.idx).toBe(steps + 1);
+      expect(W.Hist.states[W.Hist.idx].label).toBe('New Invert Layer');
+      expect(flat(5, 5)).toEqual([204, 153, 102]);
+      expect([...W.D.layers.find((l) => l.id === blue.id).canvas.getContext('2d').getImageData(5, 5, 1, 1).data].slice(0, 3)).toEqual([51, 102, 153]);
+    }, { timeout: 40000 });
+
+    it('hiding it shows the pixels as they are; its mask limits where it applies', () => {
+      const A = W.activeLayer();
+      W.setLayerProps(A.id, { visible: false }, 'Hide');
+      expect(flat(5, 5)).toEqual([51, 102, 153]);
+      W.setLayerProps(A.id, { visible: true }, 'Show');
+      const m = W.activeLayer().mask, c = W.copyCanvas(m.canvas);
+      c.getContext('2d').clearRect(0, 0, 10, 10);   // the left half hidden
+      W.setLayerProps(A.id, { mask: Object.assign({}, m, { canvas: c }) }, 'Mask');
+      expect(flat(2, 5)).toEqual([51, 102, 153]);
+      expect(flat(15, 5)).toEqual([204, 153, 102]);
+    });
+
+    it('Merge Down applies it to the layer below, where its mask let it', () => {
+      const n = W.D.layers.length;
+      W.mergeDown();
+      expect(W.D.layers.length).toBe(n - 1);
+      const M = W.activeLayer();
+      expect(!!M.adj).toBe(false);
+      const px = (x) => [...M.canvas.getContext('2d').getImageData(x, 5, 1, 1).data].slice(0, 3);
+      expect([px(2), px(15)]).toEqual([[51, 102, 153], [204, 153, 102]]);
+    });
+
+    it('a new layer with settings opens them live: Cancel takes the layer away, OK keeps it as one step', async () => {
+      scene('Brightness');
+      const steps = W.Hist.idx, n = W.D.layers.length, before = flat(5, 5);
+      W.newAdjLayer('brightness');
+      await waitFor(() => dlg());
+      await slide(80);
+      expect(flat(5, 5)[0] > before[0]).toBe(true);   // live on the document
+      dlgBtn('Cancel').click();
+      expect([W.D.layers.length, W.Hist.idx, W.Hist.states.length - 1]).toEqual([n, steps, steps]);
+      expect(flat(5, 5)).toEqual(before);
+      await waitFor(() => !win.document.querySelector('.sui-back'));
+      W.newAdjLayer('brightness');
+      await waitFor(() => dlg());
+      await slide(80);
+      dlgBtn('OK').click();
+      expect(W.Hist.idx).toBe(steps + 1);
+      expect(W.Hist.states[W.Hist.idx].label).toBe('New ' + label('brightness') + ' Layer');
+      expect(W.activeLayer().adj.params.b).toBe(80);
+    }, { timeout: 40000 });
+
+    it('editing it (a double-click) changes the settings in one step, and Undo puts them back', async () => {
+      await waitFor(() => !win.document.querySelector('.sui-back'));
+      const steps = W.Hist.idx, lit = flat(5, 5);
+      W.editLayerThumb(W.activeLayer());
+      await waitFor(() => dlg());
+      await slide(-60);
+      dlgBtn('OK').click();
+      expect(W.Hist.idx).toBe(steps + 1);
+      expect(W.Hist.states[W.Hist.idx].label).toBe('Edit ' + label('brightness'));
+      expect(W.activeLayer().adj.params.b).toBe(-60);
+      expect(flat(5, 5)[0] < lit[0]).toBe(true);
+      W.undo();
+      expect(W.activeLayer().adj.params.b).toBe(80);
+      expect(flat(5, 5)).toEqual(lit);
+    }, { timeout: 40000 });
+
+    it('painting on it paints its mask, and a filter leaves it alone', () => {
+      const A = W.activeLayer();
+      W.UI.editMask = false;
+      expect(W.editableLayer().id).toBe(A.id);
+      expect(W.UI.editMask).toBe(true);
+      W.runFilter('invert');
+      expect(W.activeLayer().adj.id).toBe('brightness');
+    });
+
+    it('a PSD keeps it as an adjustment layer, and autosave brings it back after a reload', async () => {
+      const lit = flat(5, 5);
+      const doc = await W.readPSD(W.writePSD());
+      const L = doc.layers.find((l) => l.adj);
+      expect([L.adj.id, L.adj.params.b]).toEqual(['brightness', 80]);
+      await W.autosave();
+      await new Promise((r) => setTimeout(r, 500));
+      ({ win, W } = await freshApp({ keep: true }));
+      await waitFor(() => W.D.layers.some((l) => l.adj), { timeout: 20000 });
+      expect(W.D.layers.find((l) => l.adj).adj.params.b).toBe(80);
+      expect(flat(5, 5)).toEqual(lit);
+    }, { timeout: 60000 });
+  });
+  SlopTest.run({ name: 'PhotoSlop adjustment layers' });
+  </script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>The typeface page in Swedish</title>
+  <!-- Covers: typeface/index.html, typeface/typeface.js, typeface/i18n/index.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script src="app-sv.js"></script>
+  <script>
+  // The page's copy, the lines typeface.js builds from the manifest, and the site's nav and footer, in Swedish and back.
+  AppSv.spec({
+    name: 'Typeface page', path: '../../typeface/index.html', ns: 'typeface',
+    ready: (doc) => doc.documentElement.dataset.typeface === 'ready' && doc.querySelector('.tf-style .tf-meta'),
+    checks: [
+      ['#tf-styles-title', 'Stilar', 'Styles'],
+      ['#tf-tester-title', 'Provskrivning', 'Type tester'],
+      ['[data-tf="download"]', 'Ladda ned typsnitten', 'Download the fonts'],
+      ['.tf-lede', 'typsnittsfamilj', 'type family'],
+      ['.tf-tester label span', 'Stil', 'Style'],
+      ['.tf-style .tf-meta', 'vikter', 'weights'],
+      ['[data-tf="credits"]', 'ändrade från', 'modified from'],
+      ['#tf-sample', 'Skriv för att prova', 'Type to try', 'aria-label'],
+      ['.tabs a[href="../#apps"]', 'Appar', 'Apps'],
+      ['a[data-i18n="footer.settings_link"]', 'Inställningar', 'Settings'],
+    ],
+  });
+  SlopTest.run({ name: 'The typeface page in Swedish' });
+  </script>
+</body>
+</html>

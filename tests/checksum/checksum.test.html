@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checksum: hashes and checks</title></head>
+<body>
+<script src="../harness.js"></script>
+<script>
+// Covers: checksum/js/checksum.js, checksum/js/sha.js, checksum/i18n/en/app.js
+const { describe, it, expect } = SlopTest;
+/** A fresh copy of the page in a frame. */
+async function openPage() {
+  const page = document.createElement('iframe');
+  page.src = '../../checksum/index.html';
+  page.style.cssText = 'width:900px;height:700px';
+  document.body.append(page);
+  await new Promise((r) => (page.onload = r));
+  return page;
+}
+/** A file whose read takes ms, or fails when ms is 'fail'. */
+function slowFile(w, text, name, ms) {
+  const f = new w.File([text], name);
+  f.arrayBuffer = () => (ms === 'fail' ? Promise.reject(new w.DOMException('The requested file could not be read', 'NotReadableError'))
+    : new Promise((r) => setTimeout(() => r(new w.TextEncoder().encode(text).buffer), ms)));
+  return f;
+}
+describe('Checksum: hashes a file on this device', () => {
+  it('SHA-256 of "abc" is the published test vector', async () => {
+    const page = document.createElement('iframe');
+    page.src = '../../checksum/index.html';
+    page.style.cssText = 'width:900px;height:700px';
+    document.body.append(page);
+    await new Promise((r) => (page.onload = r));
+    const w = page.contentWindow;
+    const hash = await w.SlopChecksum.hashOf('SHA-256', new w.File(['abc'], 'abc.txt'));
+    expect(hash).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+    page.remove();
+  });
+  it('SHA-1 of "abc" is the published test vector', async () => {
+    const page = document.querySelector('iframe') || document.createElement('iframe');
+    if (!page.isConnected) { page.src = '../../checksum/index.html'; document.body.append(page); await new Promise((r) => (page.onload = r)); }
+    const w = page.contentWindow;
+    const hash = await w.SlopChecksum.hashOf('SHA-1', new w.File(['abc'], 'abc.txt'));
+    expect(hash).toBe('a9993e364706816aba3e25717850c26c9cd0d89d');
+    page.remove();
+  });
+  it('a pasted hash is cleaned: spaces, case and an algorithm prefix are ignored', async () => {
+    const page = document.createElement('iframe');
+    page.src = '../../checksum/index.html';
+    document.body.append(page);
+    await new Promise((r) => (page.onload = r));
+    expect(page.contentWindow.SlopChecksum.clean('SHA256: BA78 16BF')).toBe('ba7816bf');
+    page.remove();
+  });
+  it('a slower earlier hash does not overwrite the newer file\'s hash', async () => {
+    const page = await openPage(), w = page.contentWindow, K = w.SlopChecksum, d = w.document;
+    const first = K.use(slowFile(w, 'big', 'big.iso', 300), 'SHA-256', '');
+    await K.use(new w.File(['hello'], 'small.txt'), 'SHA-256', '');
+    await first;
+    const hello = '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+    expect(K.current().file).toBe('small.txt');
+    expect(K.current().hash).toBe(hello);
+    expect(d.getElementById('ck-hash').textContent).toBe(hello);
+    expect(d.getElementById('ck-status').textContent).toContain('small.txt');
+    page.remove();
+  });
+  it('changing the algorithm while a hash runs shows the hash of the algorithm chosen last', async () => {
+    const page = await openPage(), w = page.contentWindow, K = w.SlopChecksum, d = w.document;
+    const f = slowFile(w, 'abc', 'abc.txt', 300), slow = f.arrayBuffer;
+    let reads = 0;
+    f.arrayBuffer = () => (reads++ ? Promise.resolve(new w.TextEncoder().encode('abc').buffer) : slow()); // the first read is the slow one
+    const first = K.use(f, 'SHA-512', '');
+    const sel = d.getElementById('ck-alg');
+    sel.value = 'SHA-1';
+    sel.dispatchEvent(new w.Event('change'));
+    await first;
+    expect(d.getElementById('ck-hash').textContent).toBe('a9993e364706816aba3e25717850c26c9cd0d89d');
+    expect(K.current().hash.length).toBe(40);
+    page.remove();
+  });
+  it('a file that cannot be read says so and clears the previous hash', async () => {
+    const page = await openPage(), w = page.contentWindow, K = w.SlopChecksum, d = w.document;
+    await K.use(new w.File(['abc'], 'abc.txt'), 'SHA-256', '');
+    expect(d.getElementById('ck-hash').textContent.length).toBe(64);
+    await K.use(slowFile(w, 'x', 'disk.iso', 'fail'), 'SHA-256', '');
+    expect(d.getElementById('ck-status').textContent).toContain('Could not read disk.iso');
+    expect(d.getElementById('ck-hash').textContent).toBe('');
+    expect(d.getElementById('ck-copy').disabled).toBe(true);
+    expect(K.current().hash).toBe(null);
+    page.remove();
+  });
+  it('a line from a checksum file gives its hash: GNU, BSD and "name: hash", and of several lines the one naming the file', async () => {
+    const page = await openPage(), K = page.contentWindow.SlopChecksum;
+    const H = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', A = 'a'.repeat(64);
+    expect(K.clean(H + '  ubuntu-24.04-desktop-amd64.iso')).toBe(H);
+    expect(K.clean(H.toUpperCase() + ' *ubuntu.iso')).toBe(H);
+    expect(K.clean('SHA256 (ubuntu.iso) = ' + H)).toBe(H);
+    expect(K.clean('ubuntu.iso: ' + H)).toBe(H);
+    expect(K.clean(A + '  other.iso\n' + H + '  ubuntu.iso', 'ubuntu.iso')).toBe(H);
+    expect(K.clean(A + '  other.iso\n' + H + '  ubuntu.iso', 'none.iso')).toBe(A);
+    page.remove();
+  });
+  it('a pasted SHAxxSUMS line matches the file; a SHA-512 hash pasted under SHA-256 switches to SHA-512; MD5 is said to be not offered', async () => {
+    const page = await openPage(), w = page.contentWindow, K = w.SlopChecksum, d = w.document;
+    const ABC = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+    const ABC512 = 'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f';
+    await K.use(new w.File(['abc'], 'abc.txt'), 'SHA-256', '');
+    expect(await K.expectHash(ABC + '  abc.txt')).toMatch(/^Match/);
+    expect(await K.expectHash(ABC512 + '  abc.txt')).toMatch(/^Match/);
+    expect(d.getElementById('ck-alg').value).toBe('SHA-512');
+    expect(d.getElementById('ck-hash').textContent).toBe(ABC512);
+    expect(d.getElementById('ck-status').textContent).toContain('chosen to match');
+    expect(await K.expectHash('900150983cd24fb0d6963f7d28e17f72')).toMatch(/MD5 is not offered/);
+    // a typed choice is kept: the algorithm changed by hand says the length differs instead of switching back
+    const sel = d.getElementById('ck-alg');
+    sel.value = 'SHA-1'; sel.dispatchEvent(new w.Event('change'));
+    d.getElementById('ck-expect').value = ABC;
+    await K.use(new w.File(['abc'], 'abc.txt'), null, null);
+    expect(d.getElementById('ck-verdict').textContent).toMatch(/Length differs/);
+    page.remove();
+  });
+  it('a file over the whole-read limit is hashed in slices, with the share read in the status', async () => {
+    const page = await openPage(), w = page.contentWindow, K = w.SlopChecksum, d = w.document;
+    K.limits.whole = 1; K.limits.slice = 1;
+    const seen = new Set(), mo = new w.MutationObserver((recs) => { for (const r of recs) for (const n of r.addedNodes) seen.add(n.textContent); });
+    mo.observe(d.getElementById('ck-status'), { childList: true, characterData: true, subtree: true });
+    const r = await K.use(new w.File(['abc'], 'abc.txt'), 'SHA-512', '');
+    mo.disconnect();
+    expect(r.hash).toBe('ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f');
+    expect([...seen].some((x) => /33%/.test(x))).toBe(true);
+    page.remove();
+  });
+});
+SlopTest.run({ name: 'Checksum: hashes and checks' });
+</script>
+</body>
+</html>

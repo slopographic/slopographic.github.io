@@ -1,0 +1,53 @@
+/* Slop Trace: the view. The empty page (what it does, the drop zone, the second sample), the toolbar, and the stage:
+   the original and the trace side by side (one above the other on a phone), each on a checkerboard so transparency
+   shows, zoomed and panned together (js/zoom.js sets each .tr-art's transform). Outlines draws the paths as thin lines. */
+.tr-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--tr-stage); }
+.tr-empty { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 16px; }
+.tr-hello { font-size: 21px; line-height: 1.3; text-align: center; max-width: 30ch; }
+.tr-lead { color: var(--tr-dim); text-align: center; max-width: 52ch; }
+.tr-drop { width: 100%; max-width: 640px; }
+.tr-sample-2 { min-height: 40px; }
+
+.tr-work { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.tr-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--tr-line); background: var(--tr-panel); }
+.tr-shows { display: inline-flex; flex: none; }
+.tr-shows .sui-btn, .tr-tools > .sui-btn { min-height: 36px; padding-inline: 12px; }
+.tr-tools-end { margin-inline-start: auto; display: inline-flex; gap: 4px; align-items: center; }
+.tr-icon { min-width: 36px; min-height: 36px; padding: 0; font-size: 17px; line-height: 1; }
+.tr-zoom { min-height: 36px; min-width: 64px; font-variant-numeric: tabular-nums; }
+
+.tr-stage { flex: 1 1 auto; min-height: 0; position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--tr-line);
+  touch-action: none; user-select: none; -webkit-user-select: none; outline: none; cursor: grab; }
+.tr-stage:active { cursor: grabbing; }
+.tr-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--tr-accent); }
+.tr-stage[data-mode="result"], .tr-stage[data-mode="original"] { grid-template-columns: 1fr; }
+.tr-pane { position: relative; overflow: hidden; min-width: 0; min-height: 0; background-color: var(--tr-stage);
+  --tr-check: color-mix(in srgb, var(--tr-fg) 9%, var(--tr-stage));
+  background-image: linear-gradient(45deg, var(--tr-check) 25%, transparent 25%, transparent 75%, var(--tr-check) 75%),
+    linear-gradient(45deg, var(--tr-check) 25%, transparent 25%, transparent 75%, var(--tr-check) 75%);
+  background-size: 20px 20px; background-position: 0 0, 10px 10px; }
+.tr-art { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.tr-art > canvas, .tr-art > svg { display: block; width: 100%; height: 100%; }
+.tr-orig { image-rendering: auto; }
+.tr-pane.is-pixels .tr-orig { image-rendering: pixelated; }
+.tr-pane.is-lines .tr-svg path { fill: none; stroke: var(--tr-fg); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.tr-pane.is-lines .tr-art { background: color-mix(in srgb, var(--tr-stage) 70%, transparent); }
+.tr-tag { position: absolute; top: 8px; inset-inline-start: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; pointer-events: none;
+  background: color-mix(in srgb, var(--tr-panel) 88%, transparent); color: var(--tr-fg); border: 1px solid var(--tr-line); }
+.tr-busy { position: absolute; inset-inline-end: 12px; bottom: 12px; padding: 6px 12px; border-radius: 999px; pointer-events: none;
+  background: var(--tr-panel); color: var(--tr-fg); border: 1px solid var(--tr-line); box-shadow: 0 2px 10px rgba(0, 0, 0, .3); }
+.tr-stage.is-busy #tr-result { opacity: .72; transition: opacity .2s; }
+.tr-status { padding: 6px 12px; min-height: 30px; color: var(--tr-dim); font-size: 13px; border-top: 1px solid var(--tr-line); background: var(--tr-panel); }
+.tr-status.is-error { color: var(--tr-danger); }
+
+@media (pointer: coarse) {
+  .tr-icon, .tr-zoom, .tr-shows .sui-btn, .tr-tools > .sui-btn { min-height: 44px; }
+  .tr-icon { min-width: 44px; }
+}
+@media (max-width: 860px) {
+  .tr-stage { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .tr-stage[data-mode="result"], .tr-stage[data-mode="original"] { grid-template-rows: 1fr; }
+  .tr-work { padding-bottom: var(--sf-foot-h, 0px); }
+  .tr-tools { padding: 6px 8px; }
+  .tr-tools-end { margin-inline-start: 0; }
+}

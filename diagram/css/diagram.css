@@ -1,0 +1,61 @@
+/* Slop Diagram: the page, the header, the bar over the canvas and the View · Panel layout (shared/frame/frame.css).
+   Colours come from the --sl-* tokens that shared/theme/theme.js sets on every page (with fallbacks), in every theme.
+   The canvas and its drawing: canvas.css. The text mode, the empty card and the panel's controls: text.css. */
+:root {
+  --dg-bg: var(--sl-background, #161616); --dg-panel: var(--sl-surface, #1f1f1f); --dg-line: var(--sl-border, #333);
+  --dg-fg: var(--sl-text, #ececec); --dg-dim: var(--sl-muted, color-mix(in srgb, var(--dg-fg) 72%, var(--dg-bg)));
+  --dg-accent: var(--sl-accent, #d4ff3a); --dg-font: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--dg-bg); color: var(--dg-fg); font: 14px/1.45 var(--dg-font); display: flex; flex-direction: column; overflow: hidden; }
+h2, p { margin: 0; }
+.dg-bar { position: sticky; top: 0; z-index: 5; background: var(--dg-panel); border-bottom: 1px solid var(--dg-line); padding: 0 16px;
+  --slop-hbtn-h: 36px; --slop-hbtn-radius: 8px; --slop-hbtn-bg: var(--dg-panel); --slop-hbtn-line: var(--dg-line); --slop-hbtn-fs: 13px; }
+.dg-bar .brand { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--dg-accent); text-decoration: none; }
+.dg-main { flex: 1 1 auto; min-height: 0; }
+.dg-view.sf-view { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+
+/* the bar over the canvas: shapes, undo and redo, zoom, the view */
+.dg-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; background: var(--dg-panel); border-bottom: 1px solid var(--dg-line); }
+.dg-tgroup { display: flex; align-items: center; gap: 2px; }
+.dg-tgroup + .dg-tgroup { padding-inline-start: 10px; border-inline-start: 1px solid var(--dg-line); }
+.dg-tb { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--dg-fg); cursor: pointer; }
+.dg-tb svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dg-tb:hover:not(:disabled) { background: color-mix(in srgb, var(--dg-fg) 10%, transparent); }
+.dg-tb:disabled { opacity: .38; cursor: default; }
+.dg-tb:focus-visible, .dg-mode:focus-visible { outline: 2px solid var(--dg-accent); outline-offset: 1px; }
+.dg-shape-btn { touch-action: none; }
+.dg-pct { width: auto; min-width: 54px; padding: 0 6px; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dg-tools .dg-modes { margin-inline-start: auto; gap: 0; border: 0; padding: 0; }
+.dg-mode { height: 32px; padding: 0 12px; border: 1px solid var(--dg-line); background: var(--dg-bg); color: var(--dg-fg); font: 13px var(--dg-font); cursor: pointer; }
+.dg-mode:first-child { border-start-start-radius: 8px; border-end-start-radius: 8px; }
+.dg-mode:last-child { border-start-end-radius: 8px; border-end-end-radius: 8px; }
+.dg-mode + .dg-mode { margin-inline-start: -1px; }
+.dg-mode[aria-pressed="true"] { position: relative; z-index: 1; border-color: var(--dg-accent); background: color-mix(in srgb, var(--dg-accent) 14%, var(--dg-bg)); font-weight: 700; }
+@media (pointer: coarse) { .dg-tb { width: 44px; height: 44px; } .dg-mode { height: 44px; } }
+
+/* the middle: the text beside the canvas (Split), the canvas alone (Diagram) or the text alone (Text) */
+.dg-work { flex: 1 1 auto; min-height: 0; display: flex; }
+.dg-work[data-mode="split"] .dg-textpane { flex: 0 0 min(42%, 520px); border-inline-end: 1px solid var(--dg-line); }
+.dg-work[data-mode="text"] .dg-textpane { flex: 1 1 auto; }
+.dg-sr { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* phones: the bar wraps, the text sits above the canvas in Split, the panel is the shared bottom sheet */
+@media (max-width: 900px) {
+  .dg-bar { padding: 0 8px; }
+  .dg-tools { gap: 4px 8px; padding: 4px 8px; }
+  .dg-tgroup + .dg-tgroup { padding-inline-start: 6px; }
+  .dg-tools .dg-modes { margin-inline-start: 0; }
+  .dg-work[data-mode="split"] { flex-direction: column; }
+  .dg-work[data-mode="split"] .dg-textpane { flex: 0 0 42%; border-inline-end: 0; border-bottom: 1px solid var(--dg-line); }
+}
+@media (max-width: 520px) {
+  .dg-zoom .dg-pct, #dg-zoom-out, #dg-zoom-in { display: none; }
+  .dg-tgroup + .dg-tgroup { padding-inline-start: 4px; }
+  .dg-tools { gap: 4px; }
+  .dg-mode { padding: 0 9px; }
+}
+@media print { .dg-tools, .dg-panel, .dg-bar { display: none !important; } }

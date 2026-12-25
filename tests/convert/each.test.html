@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>File convert: One file or One per file, Convert on one row, Convert selected, results that add up and their selection</title>
+  <style>body { margin: 0; } iframe { width: 1280px; height: 900px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script>try { localStorage.setItem('slop-firstrun:convert', '1'); localStorage.setItem('slop-consent', JSON.stringify({ v: 1, ads: false, analytics: false, t: Date.now() })); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script type="module">
+  // Covers: convert/js/core/each.js, convert/js/ui/outputs.js, convert/js/ui/run.js, convert/js/ui/tool-chain.js, convert/js/ui/tool.js
+  // Covers: convert/js/ui/file-opts.js, convert/js/ui/chain-opts.js, convert/js/ui/list-view.js, convert/js/ui/file-row.js, convert/js/ui/bulk.js
+  // Covers: convert/js/ui/frame.js, convert/js/ui/markup.js, convert/js/ui/focus.js, convert/js/core/chain-run.js, convert/js/core/catalog.js, convert/css/tool.css
+  import { pngOf } from './fixtures.js';
+  import { openPdf } from '../../convert/js/core/pdf-raster.js';
+  import { readZip } from '../../shared/office/zip.js';
+  const { describe, it, expect, waitFor } = SlopTest;
+  let F, W, D, T, saved = [];
+  const $ = (s) => D.querySelector(s);
+  const $$ = (s) => [...D.querySelectorAll(s)];
+  const row = (name, n = 0) => $$('li.cv-file').filter((li) => li.querySelector('.cv-file-name').textContent === name)[n];
+  const names = () => T.outputs.map((o) => o.name);
+  const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
+  const pages = async (b) => (await openPdf(await bytes(b))).numPages;
+  const setOpt = (id, v) => { const el = $('#' + id); el.value = v; el.dispatchEvent(new W.Event('change', { bubbles: true })); };
+  const png = async (name, w = 12) => new W.File([await (await pngOf(w, 8)).arrayBuffer()], name, { type: 'image/png' });
+  const settle = (n) => waitFor(() => !T.busy && T.outputs.length === n, { timeout: 30000 });
+
+  async function open(src, width = 1280) {
+    if (F) F.remove();
+    F = document.createElement('iframe'); F.style.width = width + 'px'; F.src = src; document.body.append(F);
+    await waitFor(() => F.contentWindow && F.contentWindow.document.querySelector('[data-convert-root]') && F.contentWindow.document.querySelector('[data-convert-root]').convertTool, { timeout: 30000 });
+    W = F.contentWindow; D = W.document; T = $('[data-convert-root]').convertTool;
+    if (W.SlopBanner && W.SlopBanner.remove) W.SlopBanner.remove();
+    // downloads (saveBlob's link) are recorded instead of saved
+    saved = [];
+    W.HTMLAnchorElement.prototype.click = function () { if (this.download) saved.push({ name: this.download, href: this.href }); };
+  }
+  const lastSaved = async () => { await waitFor(() => saved.length > 0); const s = saved.pop(); return { name: s.name, blob: await (await W.fetch(s.href)).blob() }; };
+  async function three() {
+    T.clear();
+    await T.addFiles([await png('photo.png', 12), await png('photo.png', 14), await png('beach.png', 16)]);
+    T.setTarget('images-to-pdf');
+  }
+
+  describe('Images to PDF: One file or One per file', () => {
+    it('the choice is on each card with 2+ files, and One file (the default) still makes one 3-page PDF', async () => {
+      await open('../../convert/index.html?to=images-to-pdf');
+      await three();
+      const id = T.items[0].id;
+      expect($(`#cv-o-${id}-output`).value).toBe('one');
+      expect([...$(`#cv-o-${id}-output`).options].map((o) => o.textContent)).toEqual(['One file', 'One per file']);
+      await T.run();
+      expect(names()).toEqual(['images.pdf']);
+      expect(await pages(T.outputs[0].blob)).toBe(3);
+    }, { timeout: 40000 });
+    it('One per file: 3 real PDFs of one page, named after each picture and unique', async () => {
+      setOpt(`cv-o-${T.items[1].id}-output`, 'each');   // one card's change is every card's (a combine conversion)
+      expect(T.items.every((i) => T.valuesOf(i, { id: 'images-to-pdf', options: [] }).output === 'each')).toBe(true);
+      await T.run();
+      expect(names()).toEqual(['photo.pdf', 'photo (2).pdf', 'beach.pdf']);
+      for (const o of T.outputs) expect(await pages(o.blob)).toBe(1);
+      expect($$('.cv-out-item').length).toBe(3);
+      expect($$('.cv-out-item a[download]').map((a) => a.getAttribute('download'))).toEqual(names());
+    });
+    it('Download all as zip holds the three separate PDFs', async () => {
+      $('#cv-zip').click();
+      const z = await readZip(await bytes((await lastSaved()).blob));
+      expect([...z.keys()].sort()).toEqual(['beach.pdf', 'photo (2).pdf', 'photo.pdf']);
+    });
+    it('Download selected: a zip of exactly the ticked results; one ticked result downloads as itself', async () => {
+      const boxes = $$('.cv-out-item .cv-out-check');
+      expect(boxes.length).toBe(3);
+      boxes[0].click(); boxes[2].click();
+      expect($('#cv-zip-sel').hidden).toBe(false);
+      expect($('#cv-zip-sel').textContent).toBe('Download selected (2) as zip');
+      $('#cv-zip-sel').click();
+      const z = await readZip(await bytes((await lastSaved()).blob));
+      expect([...z.keys()].sort()).toEqual(['beach.pdf', 'photo.pdf']);
+      boxes[0].click();
+      expect($('#cv-zip-sel').textContent).toBe('Download selected (1)');
+      $('#cv-zip-sel').click();
+      const one = await lastSaved();
+      expect(one.name).toBe('beach.pdf');
+      expect(await pages(one.blob)).toBe(1);
+      $('#cv-out-all').click();
+      expect(T.outputs.every((o) => o.picked)).toBe(true);
+    });
+    it('with one file the choice is hidden, and it makes one PDF named after it', async () => {
+      T.items = T.items.slice(0, 1); T.render();
+      expect(!!$(`#cv-o-${T.items[0].id}-output`)).toBe(false);
+      expect(!!$(`#cv-o-${T.items[0].id}-page`)).toBe(true);
+      await T.run();
+      expect(names()).toEqual(['photo.pdf']);
+    });
+  });
+
+  describe('Add to ZIP and a route ending in Images to PDF', () => {
+    it('Add to ZIP, One per file: one ZIP per file, each holding its file', async () => {
+      T.clear();
+      await T.addFiles([new W.File(['a'], 'notes.txt'), new W.File(['x,y\n1,2\n'], 'table.csv')]);
+      T.setTarget('zip-files');
+      setOpt(`cv-o-${T.items[0].id}-output`, 'each');
+      await T.run();
+      expect(names()).toEqual(['notes.zip', 'table.zip']);
+      expect([...(await readZip(await bytes(T.outputs[0].blob))).keys()]).toEqual(['notes.txt']);
+      expect([...(await readZip(await bytes(T.outputs[1].blob))).keys()]).toEqual(['table.csv']);
+    });
+    it('PNG → JPG → PDF: the last step has the choice; One per file gives a PDF per picture, One file one PDF', async () => {
+      T.clear();
+      await T.addFiles([await png('a.png'), await png('b.png', 20)]);
+      T.setTarget('to-jpg>images-to-pdf');
+      const id = T.items[0].id;
+      expect(!!$(`#cv-o-${id}-s2-output`)).toBe(true);
+      setOpt(`cv-o-${id}-s2-output`, 'each');
+      await T.run();
+      expect(names()).toEqual(['a.pdf', 'b.pdf']);
+      for (const o of T.outputs) expect(await pages(o.blob)).toBe(1);
+      setOpt(`cv-o-${id}-s2-output`, 'one');
+      await T.run();
+      expect(names()).toEqual(['images.pdf']);
+      expect(await pages(T.outputs[0].blob)).toBe(2);
+    }, { timeout: 40000 });
+  });
+
+  describe('Convert one row, Convert selected, Convert all', () => {
+    it('a row\'s Convert runs only that file and adds its result; again replaces it', async () => {
+      await three();
+      expect($$('li.cv-file .cv-file-run').length).toBe(3);
+      row('beach.png').querySelector('.cv-file-run').click();
+      await settle(1);
+      expect(names()).toEqual(['beach.pdf']);
+      expect(await pages(T.outputs[0].blob)).toBe(1);
+      row('photo.png', 1).querySelector('.cv-file-run').click();
+      await settle(2);
+      expect(names()).toEqual(['beach.pdf', 'photo.pdf']);
+      row('beach.png').querySelector('.cv-file-run').click();
+      await waitFor(() => !T.busy);
+      await settle(2);
+      expect(names().sort()).toEqual(['beach.pdf', 'photo.pdf']);   // the same file again: its result is replaced
+    }, { timeout: 40000 });
+    it('Convert selected combines only the selected files and adds the PDF; the main button says Convert all', async () => {
+      row('photo.png', 0).querySelector('.cv-file-check').click();
+      row('beach.png').querySelector('.cv-file-check').click();
+      const go = $('.cv-bulk .cv-bulk-run');
+      expect(go.textContent).toBe('Convert selected (2)');
+      expect($('#cv-run').textContent).toContain('Convert all (3)');
+      go.click();
+      await settle(3);
+      expect(names()[2]).toBe('images.pdf');
+      expect(await pages(T.outputs[2].blob)).toBe(2);
+    }, { timeout: 40000 });
+    it('Convert all ignores the selection and starts the results again: one 3-page PDF', async () => {
+      await T.run();
+      expect(names()).toEqual(['images.pdf']);
+      expect(await pages(T.outputs[0].blob)).toBe(3);
+    });
+  });
+
+  describe('a phone: 390 px', () => {
+    it('row Convert, the bulk bar and the results fit with no sideways scroll', async () => {
+      await open('../../convert/index.html', 390);
+      await three();
+      setOpt(`cv-o-${T.items[0].id}-output`, 'each');
+      row('beach.png').querySelector('.cv-file-check').click();
+      row('photo.png', 0).querySelector('.cv-file-check').click();
+      expect(D.documentElement.scrollWidth <= 390).toBe(true);
+      for (const b of $$('.cv-file-run, .cv-bulk-run')) { const r = b.getBoundingClientRect(); expect(r.left >= 0 && r.right <= 390).toBe(true); }
+      $('.cv-bulk-run').click();
+      await settle(2);
+      expect(names()).toEqual(['photo.pdf', 'beach.pdf']);
+      $$('.cv-out-check')[0].click();
+      expect(D.documentElement.scrollWidth <= 390).toBe(true);
+      for (const b of $$('.cv-out-item a[download], #cv-zip-sel, #cv-zip')) { const r = b.getBoundingClientRect(); expect(r.right <= 390).toBe(true); }
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'File convert: one per file, one row, the selected' });
+  </script>
+</body>
+</html>

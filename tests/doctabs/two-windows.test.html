@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SlopDocTabs: two windows of one app keep their own tabs</title>
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui, sans-serif; } iframe { width: 660px; height: 60px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: shared/doctabs/session.js
+  // Two windows of one app share the stored tabs. Each tab belongs to the window that has it open (a Web Lock per
+  // window): a window writes only its own tabs and keeps the others listed, a new window opens only the tabs of closed
+  // windows, and a reload takes the window's own tabs back. The frames are the windows (each holds its own locks).
+  (function () {
+    'use strict';
+    const { describe, it, expect, waitFor } = SlopTest;
+    const KEY = 'slop.doctabs.two.v1';
+    const listed = () => { try { return JSON.parse(localStorage.getItem(KEY)).data.tabs.map((t) => t.title).sort(); } catch (e) { return []; } };
+    async function open() {
+      const f = document.createElement('iframe');
+      f.src = 'window.frame.html?t=' + Math.random().toString(36).slice(2);
+      document.body.append(f);
+      await waitFor(() => f.contentWindow && f.contentWindow.W, { timeout: 10000 });
+      return f;
+    }
+    const W = (f) => f.contentWindow.W;
+    let A, B;
+
+    describe('two windows of one app', () => {
+      it('a second window does not take the tabs the first one has open', async () => {
+        localStorage.removeItem(KEY); sessionStorage.clear();
+        if (!navigator.locks) return;   // without Web Locks one window owns every tab, as before
+        A = await open();
+        await W(A).add('A1', 'from A');
+        const t0 = Date.now();
+        B = await open();   // the frames share sessionStorage: B finds A's window id held and soon takes a new one
+        expect(Date.now() - t0 < 1200).toBe(true);   // within the time an app gives its tabs before it opens a launched file
+        expect([W(B).restored, W(B).titles().some((x) => x === 'A1')]).toEqual([0, false]);
+        await W(B).add('B1', 'from B');
+        await W(B).add('B2', 'second in B');
+      });
+      it('each window writes only its own tabs: the other window\'s stay listed', async () => {
+        if (!navigator.locks) return;
+        await W(A).type('A1', 'A2');
+        await W(B).type('B1', 'B1 edited');
+        const all = listed();
+        for (const x of ['A1', 'B1', 'B2']) expect(all).toContain(x);
+      });
+      it('a reload takes the window\'s own tabs back, with their latest content, and not the other window\'s', async () => {
+        if (!navigator.locks) return;
+        const loaded = new Promise((r) => B.addEventListener('load', r, { once: true }));
+        B.contentWindow.location.reload();
+        await loaded;
+        await waitFor(() => W(B) && W(B).api, { timeout: 10000 });
+        expect([W(B).text('B1'), W(B).text('B2'), W(B).titles().includes('A1')]).toEqual(['B1 edited', 'second in B', false]);
+        expect(W(A).text('A1')).toBe('A2');
+      });
+      it('once a window is closed, the next window opens its tabs', async () => {
+        if (!navigator.locks) return;
+        A.remove();
+        await new Promise((r) => setTimeout(r, 100));   // its locks go with its document
+        const C = await open();
+        expect([W(C).text('A1'), W(C).titles().includes('B1')]).toEqual(['A2', false]);
+        B.remove(); C.remove();
+        localStorage.removeItem(KEY);
+      });
+    });
+  })();
+  </script>
+  <script>SlopTest.run({ name: 'SlopDocTabs: two windows' });</script>
+</body>
+</html>

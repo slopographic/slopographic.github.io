@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop layer box under the selection tools: clicks on its handles reach the tool</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style>
+</head>
+<body>
+  <!-- Covers: photoslop/js/tools/transform-idle.js, photoslop/js/tools/select.js, photoslop/js/core/view.js -->
+  <script src="../harness.js"></script>
+  <script src="fresh-app.js"></script>
+  <script>
+  const { describe, it, expect } = SlopTest;
+  let W, win;
+  /** Client point for a document point. */
+  const scr = (x, y) => { const r = W.V.el.getBoundingClientRect(); return { x: r.left + W.V.ox + x * W.V.zoom, y: r.top + W.V.oy + y * W.V.zoom }; };
+  function ptr(type, x, y) { W.V.el.dispatchEvent(new win.PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 9, pointerType: 'mouse', bubbles: true, cancelable: true })); }
+  /** A click at a document point: down and up on the same spot. */
+  const click = (x, y) => { const a = scr(x, y); ptr('pointerdown', a.x, a.y); ptr('pointerup', a.x, a.y); };
+  /** A document filled edge to edge with one opaque layer, as an opened photo is: the box handles sit on its corners. */
+  function photo(name) {
+    W.newDocTab(200, 100, '#ffffff', name); W.actualPixels();
+    const c = W.mkCanvas(200, 100), g = W.cx(c); g.fillStyle = '#c03030'; g.fillRect(0, 0, 200, 100);
+    W.addLayer({ name: 'Photo', canvas: c }, 'Add Photo');
+  }
+
+  describe('PhotoSlop layer box and the selection tools', () => {
+    it('a Polygonal Lasso click on a corner handle places a vertex, and the next clicks go on adding them', async () => {
+      ({ win, W } = await freshApp());
+      photo('Corner');
+      W.selectTool('polylasso');
+      expect(W.idleBoxPoints().length).toBe(9); // the box is shown, with a handle on the image corner
+      click(0, 0);
+      expect(!!W.TOOL.polylasso.s).toBe(true);
+      expect(W.TOOL.polylasso.s.pts.length).toBe(1);
+      click(100, 50); click(200, 100);
+      expect(W.TOOL.polylasso.s.pts.length).toBe(3);
+      expect(W.TRANSFORM.active).toBe(false);
+    }, { timeout: 40000 });
+
+    it('while a Polygonal Lasso shape is open, a press on a handle never starts a transform', () => {
+      photo('Open shape');
+      W.selectTool('polylasso');
+      click(50, 50);
+      const a = scr(200, 0), b = scr(180, 20);
+      ptr('pointerdown', a.x, a.y); ptr('pointermove', b.x, b.y); ptr('pointerup', b.x, b.y);
+      expect(W.TRANSFORM.active).toBe(false);
+      expect(W.TOOL.polylasso.s.pts.length).toBe(2);
+    });
+
+    it('a Magic Wand click on an edge handle selects, as one step', () => {
+      photo('Edge');
+      W.selectTool('wand');
+      const before = W.Hist.idx;
+      click(100, 0);
+      expect(!!W.D.sel).toBe(true);
+      expect(W.Hist.idx).toBe(before + 1);
+      expect(W.TRANSFORM.active).toBe(false);
+    });
+
+    it('a drag on a handle under the Marquee still runs Free Transform', () => {
+      photo('Drag');
+      W.selectTool('marquee');
+      const a = scr(200, 100), b = scr(150, 75);
+      ptr('pointerdown', a.x, a.y); ptr('pointermove', b.x, b.y); ptr('pointerup', b.x, b.y);
+      expect(W.TRANSFORM.active).toBe(true);
+      W.cancelTransform();
+    });
+  });
+  SlopTest.run({ name: 'PhotoSlop layer box clicks' });
+  </script>
+</body>
+</html>

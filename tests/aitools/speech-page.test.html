@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>AI Tools · Speech to text page: a file over 2 hours is refused before it is decoded, and Transcribe turns into Cancel</title>
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; } iframe { width: 1000px; height: 800px; border: 0; }</style>
+</head>
+<body>
+  <iframe id="app" title="AI Tools Speech to text page"></iframe>
+  <script>try { localStorage.setItem('slop-firstrun:aitools', '1'); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: aitools/speech/speech.js, aitools/common.js
+  // The Whisper model is a download the tests do not make: the page's steps (T.ensure, T.call) are stand-ins where the
+  // model would run. The real duration(), audioSamples() and stop() are checked on a short recording.
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const frame = document.getElementById('app');
+  const doc = () => frame.contentDocument, win = () => frame.contentWindow, T = () => win().SlopAITools;
+  const $ = (id) => doc().getElementById(id);
+  let real = null;
+  async function openPage() {
+    await new Promise((resolve) => { frame.onload = resolve; frame.src = '../../aitools/speech/?t=' + Date.now(); });
+    await waitFor(() => win().SlopIntake && win().SlopIntake.spec('ai-speech') && T(), { timeout: 15000 });
+    real = Object.assign({}, T());
+  }
+  const restore = () => Object.assign(T(), real);
+  async function give(name = 'talk.ogg') {
+    const bytes = await (await fetch('audio/dickinson-en.ogg')).arrayBuffer();
+    await win().SlopIntake.take([new (win().File)([bytes], name, { type: 'audio/ogg' })], { to: 'ai-speech', source: 'drop' });
+    await waitFor(() => !$('run').disabled, { timeout: 10000 });
+  }
+
+  describe('AI Tools Speech to text page', () => {
+    it('duration() reads the length from the header; audioSamples() gives 16 kHz mono of that length', async () => {
+      await openPage();
+      const bytes = await (await fetch('audio/dickinson-en.ogg')).arrayBuffer();
+      const f = new (win().File)([bytes], 'd.ogg', { type: 'audio/ogg' });
+      const secs = await T().duration(f);
+      expect(secs > 1).toBe(true);
+      const samples = await T().audioSamples(f);
+      expect(samples instanceof win().Float32Array).toBe(true);
+      expect(Math.abs(samples.length / 16000 - secs)).toBeLessThan(0.5);
+      expect(await T().duration(new (win().File)([new Uint8Array(64)], 'x.ogg', { type: 'audio/ogg' }))).toBe(null);
+    }, { timeout: 30000 });
+
+    it('a file over 2 hours is refused from its header, before any decoding', async () => {
+      await give();
+      let decoded = 0;
+      T().duration = async () => 2.5 * 3600;
+      T().audioSamples = async () => { decoded++; return new Float32Array(16000); };
+      try {
+        $('run').click();
+        await waitFor(() => /longer than 2 hours/.test($('msg').textContent), { timeout: 10000 });
+      } finally { restore(); }
+      expect(decoded).toBe(0);
+      expect($('run').textContent).toBe('Transcribe');
+    }, { timeout: 30000 });
+
+    it('while it runs Transcribe is Cancel; Cancel ends the worker and the next run starts afresh', async () => {
+      await give();
+      let stopped = 0, calls = [];
+      Object.assign(T(), {
+        duration: async () => 60, audioSamples: async () => new Float32Array(16000 * 60), ensure: async () => {},
+        stop: () => { stopped++; real.stop(); },
+        call: (type) => { calls.push(type); return type === 'detect' ? Promise.resolve({ languages: [{ code: 'en' }] }) : new Promise(() => {}); },
+      });
+      try {
+        $('run').click();
+        expect($('run').textContent).toBe('Cancel');
+        await waitFor(() => calls.includes('transcribe'), { timeout: 10000 });
+        $('run').click();
+        expect(stopped).toBe(1);
+        expect($('run').textContent).toBe('Transcribe');
+        expect($('msg').textContent).toBe('Cancelled. Nothing was transcribed.');
+        expect($('prog').hidden).toBe(true);
+      } finally { restore(); }
+    }, { timeout: 30000 });
+
+    it('stop() rejects the worker\'s open calls as stopped', async () => {
+      const p = T().call('ping', {});
+      T().stop();
+      let err = null;
+      try { await p; } catch (e) { err = e; }
+      expect(err && err.name).toBe('AbortError');
+    });
+  });
+  run({ name: 'AI Tools Speech to text page' });
+  </script>
+</body>
+</html>

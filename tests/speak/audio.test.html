@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Speak: the audio file (the model's licence dialog, progress, WAV and MP3, Slop Drive, Open in), the real worker's pronunciation, the assistant</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; width: 1280px; height: 800px; }</style></head>
+<body>
+  <!-- Covers: speak/index.html, speak/js/save.js, speak/js/tts/engine.js, speak/js/tts/worker.js, speak/js/tts/models.js, speak/js/ai-commands.js, speak/js/commands.js, speak/js/main.js, speak/i18n/en/save.js, speak/js/g2p/normalize.js, speak/js/g2p/lexicon.js, speak/js/g2p/rules.js, speak/js/g2p/phonemize.js -->
+  <script src="../harness.js"></script>
+  <script src="fake.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, topDialog } = SlopTest;
+  async function open(engine) {
+    localStorage.removeItem('slop.speak.settings');   // the same origin as the app: each test starts from the defaults
+    const f = document.createElement('iframe');
+    f.src = '../../speak/index.html';
+    document.body.replaceChildren(f);
+    await waitFor(() => { const W = f.contentWindow; return W && W.document.body && W.document.body.classList.contains('ready') && W.SlopSpeak && W.SlopSpeak.app; }, { timeout: 30000 });
+    const W = f.contentWindow, S = W.SlopSpeak;
+    S.settings.set({ rate: 1, format: 'wav', mvoice: 'af_heart' });
+    SpeakFake.voices(W);
+    const fake = engine === false ? null : SpeakFake.engine(W, engine || {});
+    const downloads = [];
+    W.SlopUI.download = (blob, name) => downloads.push({ blob, name });
+    await S.save.status();
+    return { W, D: W.document, S, fake, downloads };
+  }
+  const button = (D, label) => [...D.querySelectorAll('.sf-p-foot button')].find((b) => b.textContent.trim().startsWith(label));
+  const dialogIn = (D) => D.querySelector('.sui-dlg');
+  const press = (dlg, label) => [...dlg.querySelectorAll('.sui-foot button')].find((b) => b.textContent.trim().startsWith(label)).click();
+  const TEXT = 'Hello there. This is a test of the audio file.\n\nIt has two paragraphs.';
+
+  describe('Slop Speak: the text as an audio file', () => {
+    it('the first time asks before downloading the model (name, maker, size, licence); Cancel downloads nothing', async () => {
+      const { D, S, fake } = await open({ status: 'needs-download' });
+      S.app.setText(TEXT);
+      expect(D.getElementById('sp-model').textContent).toMatch(/downloads the voice model \(10\d MB, once\)/);
+      button(D, 'Save as audio').click();
+      const dlg = await waitFor(() => dialogIn(D));
+      expect(dlg.querySelector('.sui-title').textContent).toBe('Download the voice model?');
+      expect(dlg.textContent).toMatch(/Kokoro 82M, a voice model by hexgrad/);
+      expect(dlg.textContent).toMatch(/Apache License 2\.0/);
+      expect(dlg.textContent).toMatch(/Hugging Face/);
+      const labels = [...dlg.querySelectorAll('.sui-foot button')].map((b) => b.textContent);
+      expect(labels[0]).toBe('Cancel');
+      expect(labels[1]).toMatch(/^Download \(10\d MB\)$/);
+      press(dlg, 'Cancel');
+      await waitFor(() => S.save.state() === 'idle' && !dialogIn(D));
+      expect(fake.calls.install).toBe(0);
+      expect(fake.calls.synth.length).toBe(0);
+      expect(S.save.result()).toBe(null);
+    }, { timeout: 40000 });
+
+    it('Download, then the progress, then a WAV to play, download, save to Slop Drive or open in another app', async () => {
+      const { D, S, W, fake, downloads } = await open({ status: 'needs-download', slow: 30 });
+      S.app.setText(TEXT);
+      button(D, 'Save as audio').click();
+      press(await waitFor(() => dialogIn(D)), 'Download');
+      await waitFor(() => S.save.state() === 'making');
+      await waitFor(() => button(D, 'Cancel ('));
+      const r = await waitFor(() => S.save.result(), { timeout: 20000 });
+      expect(fake.calls.install).toBe(1);
+      expect(fake.calls.synth[0].pieces.map((p) => p.text)).toEqual(['Hello there.', 'This is a test of the audio file.', 'It has two paragraphs.']);
+      expect(fake.calls.synth[0].opts.voice).toBe('af_heart');
+      expect(r.secs).toBeGreaterThan(0.6 + 0.6 + 0.07);
+      expect(r.secs).toBeLessThan(1.5);
+      const head = new Uint8Array(await r.blob.slice(0, 4).arrayBuffer());
+      expect(String.fromCharCode(...head)).toBe('RIFF');
+      expect(D.getElementById('sp-result').hidden).toBe(false);
+      expect(D.getElementById('sp-audio').src).toMatch(/^blob:/);
+      expect(D.getElementById('sp-result-meta').textContent).toMatch(/^Hello there This is a test\.wav · 1 s · \d+ KB$/);
+      await waitFor(() => /is on this device/.test(D.getElementById('sp-model').textContent));
+      button(D, 'Download WAV').click();
+      await waitFor(() => downloads.length === 1);
+      expect(downloads[0].name).toBe('Hello there This is a test.wav');
+      D.querySelector('#sp-format [data-v="mp3"]').click();
+      await waitFor(() => S.save.result().format === 'mp3', { timeout: 20000 });
+      expect(S.save.result().blob.type).toBe('audio/mpeg');
+      button(D, 'Download MP3').click();
+      await waitFor(() => downloads.length === 2 && downloads[1].name.endsWith('.mp3'));
+      const puts = [];
+      W.SlopHub.put = async (blob, meta) => { puts.push({ blob, meta }); return 'id-1'; };
+      button(D, 'Save to Slop Drive').click();
+      await waitFor(() => puts.length === 1);
+      expect(puts[0].meta).toEqual({ name: 'Hello there This is a test.mp3', from: 'speak' });
+      const apps = S.save.openInItems().filter((i) => i.label).map((i) => i.label).join(' | ');
+      expect(apps).toMatch(/Slop Music|SlopCut/);
+      button(D, 'Discard').click();
+      expect(D.getElementById('sp-result').hidden).toBe(true);
+    }, { timeout: 60000 });
+
+    it('a text that does not read as English asks first; Cancel stops before any audio is made', async () => {
+      const { D, S, fake } = await open({ known: 0.2 });
+      S.app.setText('Det här är en svensk text som modellen inte kan läsa.');
+      button(D, 'Save as audio').click();
+      const dlg = await waitFor(() => dialogIn(D));
+      expect(dlg.querySelector('.sui-title').textContent).toBe('This text may not be English');
+      press(dlg, 'Cancel');
+      await waitFor(() => S.save.state() === 'idle');
+      expect(fake.calls.synth.length).toBe(0);
+    }, { timeout: 40000 });
+
+    it('Cancel while the audio is being made stops it and says so', async () => {
+      const { D, S, W } = await open({ slow: 400 });
+      S.app.setText(TEXT);
+      button(D, 'Save as audio').click();
+      (await waitFor(() => button(D, 'Cancel ('))).click();
+      await waitFor(() => S.save.state() === 'idle');
+      expect(S.save.result()).toBe(null);
+      expect(await waitFor(() => D.querySelector('.sui-toast.sui-show'))).toBeTruthy();
+      expect(D.querySelector('.sui-toast').textContent).toMatch(/was not made/);
+    }, { timeout: 40000 });
+
+    it('the real worker: the pronunciation from the dictionaries the installer keeps, and a plain error without the model', async () => {
+      const { S, W } = await open(false);
+      expect(S.engine.support()).toBe('');
+      expect(S.engine.size()).toBeGreaterThan(0);
+      const enc = (o) => new W.TextEncoder().encode(JSON.stringify(o)).buffer;
+      const gold = { the: 'ði', dog: 'dˈɔɡ', and: 'ænd', apple: 'ˈæpᵊl', hello: 'həlˈO' };
+      W.SlopAIManager.readAll = async () => ({ 'us_gold.json': enc(gold), 'us_silver.json': enc({}), 'gb_gold.json': enc(gold), 'gb_silver.json': enc({}), 'af_heart.bin': new Float32Array(512 * 256).buffer });
+      expect(await S.engine.coverage('The dog and the apple.', 'af_heart')).toEqual({ words: 5, known: 5 });
+      expect(await S.engine.coverage('Hello Zelensky', 'af_heart')).toEqual({ words: 2, known: 1 });
+      let err = null;
+      try { await S.engine.synth([{ text: 'Hello.', pause: '' }], { voice: 'af_heart' }); } catch (e) { err = e; }
+      expect(err && err.message).toBe('The voice model is not loaded');
+      S.engine.reset();
+    }, { timeout: 60000 });
+
+    it('the assistant: new text, a voice, an audio file to Slop Drive, and the state it reads', async () => {
+      const { S, W } = await open({});
+      const C = W.SlopCmd;
+      await C.prepare();
+      const tools = C.list().filter((c) => c.args && c.id.startsWith('speak.ai.')).map((c) => c.tool).sort();
+      expect(tools).toEqual(['add_file', 'add_text', 'export_audio', 'list_voices', 'new_text', 'pause_reading', 'read_aloud', 'set_audio', 'set_voice', 'stop_reading']);
+      expect((await C.exec('speak.ai.new-text', { text: 'One sentence. Two sentences.', name: 'Notes' })).ok).toBe(true);
+      const v = await C.exec('speak.ai.set-voice', { language: 'en', voice: 'daniel', rate: 1.2 });
+      expect(String(v.value)).toBe('Voice Daniel (en-GB), speed 1.2, pitch 1.');
+      expect((await C.exec('speak.ai.set-audio', { voice: 'bm_george', format: 'wav' })).ok).toBe(true);
+      const puts = [];
+      W.SlopHub.put = async (blob, meta) => { puts.push(meta); return 'id-9'; };
+      const x = await C.exec('speak.ai.export-audio', { to: 'drive' });
+      expect(x.ok).toBe(true);
+      expect(String(x.value)).toMatch(/^Saved Notes\.wav to Slop Drive \(id id-9\)/);
+      const st = C.state();
+      expect(st.words).toBe(4);
+      expect(st.audio.voice).toBe('bm_george');
+      expect((await C.exec('speak.ai.read-aloud', { from: 2 })).ok).toBe(true);
+      expect(S.app.reader().index).toBe(1);
+      await C.exec('speak.ai.stop-reading');
+    }, { timeout: 60000 });
+
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

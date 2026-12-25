@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Press · Find/Change</title>
+<style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style></head>
+<body>
+  <!-- Covers: press/js/ui/find-dialog.js, press/js/core/find.js, press/js/ui/menus.js -->
+  <iframe id="app" src="../../press/index.html?new"></iframe>
+  <script src="../harness.js"></script>
+  <script src="boot.js"></script>
+  <script>
+  const { describe, it, expect, waitFor } = SlopTest;
+  let story;
+  /** Two threaded frames on two pages carrying one story, and a second story on page 2. */
+  function setup() {
+    const { doc } = freshDoc({ pages: 2 });
+    const M = PR.model, I = PR.items, L = doc.layers[0].id;
+    const a = I.add(doc, doc.pages[0].items, M.item('text', 40, 40, 200, 60), { text: 'The harbour cat sat by the water. '.repeat(6) + 'A second harbour line.', layer: L });
+    const b = I.add(doc, doc.pages[1].items, M.item('text', 40, 40, 200, 300), { layer: L });
+    PR.items.link(doc, a.id, b.id);
+    I.add(doc, doc.pages[1].items, M.item('text', 300, 40, 200, 100), { text: 'Harbour notes', layer: L });
+    story = doc.stories[a.story];
+    PR.history.reset(); PR.touch();
+    return { a, b };
+  }
+  const dlg = () => W.document.querySelector('.pr-find-dlg');
+  const button = (label) => [...dlg().querySelectorAll('.sui-btn')].find((x) => x.textContent === label);
+  const status = () => dlg().querySelector('.pr-find-status').textContent;
+  /** Clicks a dialog button and waits until it takes clicks again (SlopUI disables it while its action runs). */
+  async function press(label) { button(label).click(); await waitFor(() => !button(label).disabled); }
+
+  describe('Find/Change', () => {
+    it('Mod+F opens Find/Change from the Edit menu, beside the layout', async () => {
+      await bootPress();
+      setup();
+      expect(PR.ui.MENUS.find((m) => m.id === 'Edit').items).toContain('edit.find');
+      PR.actions.run('edit.find');
+      await waitFor(() => dlg());
+      expect(dlg().closest('.sui-back').classList.contains('sui-modeless')).toBe(true);
+    });
+    it('Find Next selects each match in turn, through the threaded frames and into the second story', async () => {
+      const f = PR.ui.findChange();
+      f.what.value = 'harbour';
+      button('Find Next').click();
+      await waitFor(() => PR.state.text);
+      expect(status()).toBe('1 of 8');
+      const r = PR.textEdit.range();
+      expect(story.text.slice(r[0], r[1])).toBe('harbour');
+      for (let k = 0; k < 6; k++) await press('Find Next');
+      expect(status()).toBe('7 of 8');
+      await press('Find Next');
+      expect(status()).toBe('8 of 8');
+      expect(PR.state.text.story).not.toBe(story.id);
+      expect(PR.state.page).toBe(1);
+      f.opts.matchCase.checked = true;
+      f.what.value = 'Harbour';
+      button('Find Previous').click();
+      expect(status()).toBe('1 of 1');
+      f.opts.matchCase.checked = false;
+    });
+    it('Change replaces the selected match and keeps its character style; Change All is one undo step', async () => {
+      const f = PR.ui.findChange();
+      story.runs = [{ n: 4, cs: null, ov: {} }, { n: 7, cs: 'Emphasis', ov: {} }, { n: story.text.length - 11, cs: null, ov: {} }];
+      PR.textEdit.enter(PR.model.storyFrames(PR.state.doc, story.id)[0], 0, 0);
+      f.what.value = 'harbour'; f.rep.value = 'port';
+      button('Find Next').click();
+      button('Change').click();
+      expect(story.text.startsWith('The port cat')).toBe(true);
+      expect(PR.story.attrsAt(story, 5).cs).toBe('Emphasis');
+      const before = PR.history.undo.length;
+      button('Change All').click();
+      expect(status()).toBe('Changed 7 matches');
+      expect(PR.history.undo.length).toBe(before + 1);
+      expect(PR.find.all(PR.state.doc, 'harbour', {}).length).toBe(0);
+      PR.history.doUndo();
+      expect(PR.find.all(PR.state.doc, 'harbour', {}).length).toBe(7);
+      f.dlg.close();
+    });
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

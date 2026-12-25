@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Collage: photos in, layouts, moving, swapping, zooming, the look, undo and the files out</title>
+<style>body { margin: 0; } iframe { width: 1280px; height: 900px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script>
+// Covers: collage/index.html, collage/i18n/index.js, collage/js/photos.js, collage/js/state.js, collage/js/stage.js, collage/js/actions.js
+// Covers: collage/js/drag.js, collage/js/keys.js, collage/js/tray.js, collage/js/io.js, collage/js/export.js, collage/js/panel-parts.js
+// Covers: collage/js/panel-photo.js, collage/js/panel.js, collage/js/main.js, collage/js/commands.js, collage/js/ai-commands.js, collage/js/core/draw.js
+const { describe, it, expect, waitFor, run } = SlopTest;
+let W, D;
+const fr = () => document.getElementById('app');
+async function open(q = '', width = 1280) {
+  localStorage.removeItem('slop-collage');
+  try { fr().contentWindow.__old = true; } catch (e) { /* no page yet */ }
+  fr().style.width = width + 'px';
+  fr().src = '../../collage/index.html' + q;
+  await waitFor(() => { try { const w = fr().contentWindow; return !w.__old && w.CL && w.CL.main && w.document.body.classList.contains('ready') && w.document.querySelector('#cl-download'); } catch (e) { return false; } }, { timeout: 30000 });
+  W = fr().contentWindow; D = W.document;
+}
+const S = () => W.CL.state.get();
+const names = () => S().cells.map((c) => (c.photo ? W.CL.photos.get(c.photo).name : null));
+/** A flat-coloured photo, w × h, as a PNG file. */
+async function flat(name, colour, w = 400, h = 300) {
+  const c = D.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'); x.fillStyle = colour; x.fillRect(0, 0, w, h);
+  const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+  return new W.File([blob], name, { type: 'image/png' });
+}
+/** Pointer events at a point of cell i (fx, fy: 0..1 across it), on the cell layer. */
+function point(i, fx = 0.5, fy = 0.5) {
+  const r = D.querySelectorAll('.cl-cell')[i].getBoundingClientRect();
+  return { clientX: r.left + r.width * fx, clientY: r.top + r.height * fy };
+}
+function press(type, at, id = 7) { D.getElementById('cl-cells').dispatchEvent(new W.PointerEvent(type, Object.assign({ pointerId: id, pointerType: 'mouse', bubbles: true, cancelable: true, button: 0, isPrimary: true }, at))); }
+const key = (el, k, o = {}) => el.dispatchEvent(new W.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, o)));
+async function decode(blob) { const b = await W.createImageBitmap(blob); const c = D.createElement('canvas'); c.width = b.width; c.height = b.height; const x = c.getContext('2d'); x.drawImage(b, 0, 0); return { w: b.width, h: b.height, at: (px, py) => [...x.getImageData(px, py, 1, 1).data.slice(0, 3)] }; }
+
+describe('Slop Collage: the empty page and photos in', () => {
+  it('starts on an empty 2 × 2 grid with the steps and a sample; Download waits for a photo', async () => {
+    await open();
+    expect(S().tpl).toBe('g4-grid');
+    expect(D.querySelectorAll('.cl-cell.is-empty').length).toBe(4);
+    expect(D.querySelector('#cl-download').disabled).toBe(true);
+    expect(D.getElementById('cl-status').textContent).toContain('Add photos');
+    expect(!!D.querySelector('#cl-drop .sd-steps')).toBe(true);
+    expect(D.getElementById('cl-tray').hidden).toBe(true);
+  }, { timeout: 40000 });
+
+  it('three photos choose a three-cell layout, fill it, and show in the strip; Download is ready', async () => {
+    const files = [await flat('red.png', '#ff0000'), await flat('green.png', '#00ff00', 300, 400), await flat('blue.png', '#0000ff')];
+    const r = await W.SlopIntake.take(files, { to: 'collage' });
+    expect(r.added.length).toBe(3);
+    expect(S().tpl).toBe('g3-cols');
+    expect(names()).toEqual(['red.png', 'green.png', 'blue.png']);
+    await waitFor(() => D.querySelectorAll('#cl-strip .cl-thumb').length === 3);
+    expect(D.querySelector('#cl-download').disabled).toBe(false);
+    expect(D.querySelector('#cl-download').textContent).toBe('Download PNG');
+    expect(D.querySelectorAll('.cl-cell')[1].getAttribute('aria-label')).toBe('Cell 2 of 3: green.png');
+  });
+
+  it('a photo dropped on a cell goes into that cell; the one it replaces waits in the strip', async () => {
+    await W.SlopIntake.take([await flat('yellow.png', '#ffff00')], { to: 'collage', data: { cell: 1 } });
+    expect(names()).toEqual(['red.png', 'yellow.png', 'blue.png']);
+    expect(S().extra.length).toBe(1);
+    await waitFor(() => D.querySelectorAll('#cl-strip .is-out').length === 1);
+    expect(D.getElementById('cl-tray-note').textContent).toContain('1 photo is not in the collage');
+  });
+});
+
+describe('Slop Collage: layouts, swaps, moving and zooming', () => {
+  it('the panel picks a layout: four cells take the waiting photo; fewer cells send photos to the strip', async () => {
+    D.querySelector('#cl-count [data-v="4"]').click();
+    expect(S().cells.length).toBe(4);
+    expect(names()).toEqual(['red.png', 'yellow.png', 'blue.png', 'green.png']);
+    D.querySelector('.cl-tpl[data-tpl="m4-left"]').click();
+    expect(S().tpl).toBe('m4-left');
+    expect(D.querySelector('.cl-tpl[data-tpl="m4-left"]').getAttribute('aria-pressed')).toBe('true');
+    D.querySelector('#cl-count [data-v="2"]').click();
+    expect(S().extra.length).toBe(2);
+    W.CL.act.undo();
+    expect(S().tpl).toBe('m4-left');
+  });
+
+  it('a drag onto another cell swaps the photos; a drag inside a zoomed cell moves the photo; Undo puts both back', async () => {
+    D.querySelector('.cl-tpl[data-tpl="g4-grid"]').click();
+    press('pointerdown', point(0)); press('pointermove', point(1, 0.4)); press('pointermove', point(1)); press('pointerup', point(1));
+    expect(names()).toEqual(['yellow.png', 'red.png', 'blue.png', 'green.png']);
+    W.CL.act.zoom(2, 2);
+    const before = S().cells[2].cx;
+    press('pointerdown', point(2)); press('pointermove', point(2, 0.6)); press('pointermove', point(2, 0.7)); press('pointerup', point(2, 0.7));
+    expect(S().cells[2].cx).toBeLessThan(before);
+    W.CL.act.undo(); W.CL.act.undo();
+    expect(S().cells[2].zoom).toBe(1);
+    W.CL.act.undo();
+    expect(names()).toEqual(['red.png', 'yellow.png', 'blue.png', 'green.png']);
+    W.CL.act.redo();
+    expect(names()[0]).toBe('yellow.png');
+  });
+
+  it('the keyboard on a cell: + zooms, R turns, Alt+arrow swaps (the focus follows), Delete takes it out; Ctrl+Z undoes', async () => {
+    const cell = (i) => D.querySelectorAll('.cl-cell')[i];
+    cell(0).focus();
+    expect(W.CL.state.sel()).toBe(0);
+    key(cell(0), '+');
+    expect(S().cells[0].zoom).toBeCloseTo(1.1, 5);
+    key(cell(0), 'r');
+    expect(S().cells[0].turn).toBe(1);
+    key(cell(0), 'ArrowRight', { altKey: true });
+    expect(names()[1]).toBe('yellow.png');
+    expect(D.activeElement).toBe(cell(1));
+    key(cell(1), 'Delete');
+    expect(S().cells[1].photo).toBe(null);
+    key(D.body, 'z', { ctrlKey: true });
+    expect(names()[1]).toBe('yellow.png');
+  });
+
+  it('the wheel zooms the photo under it, and the right-click menu acts on its cell', async () => {
+    const z = S().cells[3].zoom;
+    D.getElementById('cl-cells').dispatchEvent(new W.WheelEvent('wheel', Object.assign({ deltaY: -200, bubbles: true, cancelable: true }, point(3))));
+    expect(S().cells[3].zoom).toBeGreaterThan(z);
+    D.querySelectorAll('.cl-cell')[3].dispatchEvent(new W.MouseEvent('contextmenu', Object.assign({ bubbles: true, cancelable: true, button: 2 }, point(3))));
+    const rows = [...D.querySelectorAll('.sui-menu .sui-row')], label = (r) => r.querySelector('.sui-lbl').textContent;
+    expect(rows.map(label)).toEqual(['Replace photo…', 'Swap with…', 'Turn', 'Fit in the cell', 'Take out', 'Undo']);
+    rows.find((r) => label(r) === 'Take out').click();
+    expect(S().cells[3].photo).toBe(null);
+    W.CL.act.undo();
+  });
+
+  it('a photo from the strip goes into the selected cell; Swap with… swaps with the next cell chosen', async () => {
+    W.CL.act.remove(3);
+    const out = S().extra[0], was = S().cells[0].photo;
+    expect(D.querySelector(`#cl-strip .is-out .cl-thumb[data-id="${out}"]`) !== null).toBe(true);
+    W.CL.state.select(0);
+    D.querySelector(`#cl-strip .cl-thumb[data-id="${out}"]`).click();
+    expect(S().cells[0].photo).toBe(out);
+    expect(S().extra).toEqual([was]);
+    W.CL.act.startSwap(0);
+    expect(D.getElementById('cl-status').textContent).toContain('swap with cell 1');
+    const second = S().cells[2].photo;
+    press('pointerdown', point(2)); press('pointerup', point(2));
+    expect(S().cells[0].photo).toBe(second);
+    expect(W.CL.state.swapFrom()).toBe(-1);
+  });
+
+  it('freeform: a drag moves the photo on the page, the panel turns it, Undo puts it back', async () => {
+    W.CL.act.layout('free-4');
+    await waitFor(() => D.querySelector('.cl-cell.is-free'));
+    W.CL.state.select(1);
+    const x0 = S().spots[1].x;
+    press('pointerdown', point(1)); press('pointermove', point(1, 0.8)); press('pointermove', point(1, 1.2)); press('pointerup', point(1, 1.2));
+    expect(S().spots[1].x).toBeGreaterThan(x0);
+    const angle = D.getElementById('cl-angle');
+    angle.value = '30'; angle.dispatchEvent(new W.Event('input', { bubbles: true }));
+    expect(S().spots[1].rot).toBe(30);
+    W.CL.act.undo(); W.CL.act.undo();
+    expect(S().spots[1].x).toBe(x0);
+    W.CL.act.layout('g4-grid');
+  });
+});
+
+describe('Slop Collage: the look and the files', () => {
+  it('spacing, background and a caption change the picture; a slider drag is one undo step', async () => {
+    const gap = D.getElementById('cl-gap');
+    for (const v of [20, 40, 60]) { gap.value = String(v); gap.dispatchEvent(new W.Event('input', { bubbles: true })); }
+    expect(S().gap).toBe(60);
+    W.CL.act.undo();
+    expect(S().gap).toBe(14);
+    D.querySelector('#cl-bg ~ .cl-swatches [data-hex="#000000"]').click();
+    expect(S().bg).toBe('#000000');
+    W.CL.act.look('Spacing', { gap: 40 });
+    W.CL.state.select(0);
+    await waitFor(() => D.getElementById('cl-caption'));
+    const cap = D.getElementById('cl-caption');
+    cap.value = 'Hello'; cap.dispatchEvent(new W.Event('input', { bubbles: true }));
+    expect(S().cells[0].caption).toBe('Hello');
+  });
+
+  it('PNG: the page size, the photos where they are and the background in the gaps', async () => {
+    const m = await W.CL.out.make();
+    expect(m.type).toBe('image/png');
+    expect(/^Collage \d{4}-\d\d-\d\d\.png$/.test(m.name)).toBe(true);
+    const p = await decode(m.blob);
+    expect([p.w, p.h]).toEqual([1080, 1080]);
+    expect(p.at(540, 540)).toEqual([0, 0, 0]);   // the gap in the middle
+    const c1 = S().cells[1].photo, col = { 'red.png': [255, 0, 0], 'green.png': [0, 255, 0], 'blue.png': [0, 0, 255], 'yellow.png': [255, 255, 0] }[W.CL.photos.get(c1).name];
+    expect(p.at(810, 200)).toEqual(col);
+  });
+
+  it('A4 sideways as a PDF: the page in points and a picture on it; JPEG at its quality; saved to Slop Drive', async () => {
+    D.getElementById('cl-size').value = 'a4'; D.getElementById('cl-size').dispatchEvent(new W.Event('change'));
+    D.querySelector('#cl-orient [data-v="1"]').click();
+    expect(W.SlopCollage.sizes.pixels(S().size)).toEqual({ w: 3508, h: 2480, scaled: false });
+    D.querySelector('#cl-format [data-v="pdf"]').click();
+    expect(D.querySelector('#cl-download').textContent).toBe('Download PDF');
+    const m = await W.CL.out.make();
+    expect(m.type).toBe('application/pdf');
+    await W.SlopLoad.group('cl-pdf');
+    const doc = await W.PDFLib.PDFDocument.load(new W.Uint8Array(await m.blob.arrayBuffer()));
+    const size = doc.getPage(0).getSize();
+    expect(Math.round(size.width)).toBe(842); expect(Math.round(size.height)).toBe(595);
+    D.querySelector('#cl-format [data-v="jpeg"]').click();
+    const j = await W.CL.out.make();
+    expect(j.type).toBe('image/jpeg');
+    const r = await W.CL.out.saveToDrive();
+    expect((await W.SlopHub.get(r.id)).name).toBe(r.name);
+    expect(W.CL.out.openInItems().some((i) => i.save)).toBe(true);
+  }, { timeout: 60000 });
+
+  it('the commands: Ctrl+K lists the collage\'s actions; the assistant reads the state and sets a layout', async () => {
+    const ids = W.SlopCmd.list().map((c) => c.id);
+    for (const id of ['collage.download', 'collage.undo', 'collage.count.6', 'collage.size.story', 'collage.freeform']) expect(ids).toContain(id);
+    await W.SlopCmd.prepare();
+    const st = await W.SlopCmd.state();
+    expect(st.cells.length).toBe(4);
+    const res = await W.SlopCmd.exec('collage.ai.set-layout', { count: 6 });
+    expect(res.ok).toBe(true);
+    expect(S().cells.length).toBe(6);
+  });
+});
+
+describe('Slop Collage: a link, a phone and Swedish', () => {
+  it('?size=story&n=6 starts on a story with six cells; at 390 px nothing scrolls sideways and the main button shows', async () => {
+    await open('?size=story&n=6', 390);
+    expect(S().size.id).toBe('story'); expect(S().cells.length).toBe(6);
+    await W.SlopIntake.take(await W.CL.io.sample(), { to: 'collage', source: 'sample' });
+    await waitFor(() => D.querySelectorAll('#cl-strip .cl-thumb').length === 4);
+    expect(D.scrollingElement.scrollWidth).toBeLessThan(391);
+    const b = D.getElementById('cl-board').getBoundingClientRect();
+    expect(b.width).toBeLessThan(391); expect(b.left).toBeGreaterThan(-1);
+    const dl = D.querySelector('#cl-download').getBoundingClientRect();
+    expect(dl.bottom).toBeLessThan(W.innerHeight + 1);
+  }, { timeout: 40000 });
+
+  it('in Swedish the page, the panel and the commands read Swedish, with no key showing', async () => {
+    localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: 'sv' } } }));
+    await open('', 1280);
+    localStorage.removeItem('slop-profile');
+    await waitFor(() => D.querySelector('#cl-download').textContent === 'Ladda ned PNG', { timeout: 20000 });
+    expect(D.getElementById('cl-undo').textContent).toBe('Ångra');
+    expect(W.SlopCmd.list().find((c) => c.id === 'collage.download').title).toBe('Ladda ned collaget');
+    const text = [D.body.innerText, ...[...D.querySelectorAll('[aria-label], [title], [placeholder]')].map((e) => e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('placeholder'))].join('\n');
+    expect(/\bcollage\.[a-z_]+\.[a-z_]/.test(text)).toBe(false);
+  }, { timeout: 40000 });
+});
+run({ name: 'Slop Collage' });
+</script>
+</body>
+</html>

@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Text: the counts, the tools, find and replace, keywords, Compare, files in and out, Undo</title>
+<style>body { margin: 0; } iframe { width: 1280px; height: 900px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script>
+// Covers: text/index.html, text/js/state.js, text/js/editor.js, text/js/stats.js, text/js/keywords-ui.js, text/js/tools.js, text/js/panel.js
+// Covers: text/js/find-run.js, text/js/find-ui.js, text/js/compare.js, text/js/io.js, text/js/main.js, text/js/commands.js
+// Covers: text/js/core/count.js, text/js/core/case.js, text/js/core/lines.js, text/js/core/find.js, text/js/core/keywords.js, text/js/core/stopwords.js
+const { describe, it, expect, waitFor, run } = SlopTest;
+let W, D, copied = null;
+const $ = (id) => D.getElementById(id);
+const num = (id) => $('tx-n-' + id).textContent;
+async function open() {
+  const fr = document.getElementById('app');
+  fr.src = '../../text/index.html';
+  await waitFor(() => { try { return fr.contentWindow.TX && fr.contentWindow.TX.main && fr.contentWindow.TX.main.ready && fr.contentDocument.querySelector('#tx-copy'); } catch (e) { return false; } }, { timeout: 30000 });
+  W = fr.contentWindow; D = W.document;
+  await W.TX.main.ready;
+  Object.defineProperty(W.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => { copied = s; } } });
+}
+/** Types a whole text into the box, as a paste does, and waits for the counts. */
+async function type(text) {
+  const ta = $('tx-text');
+  ta.value = text;
+  ta.dispatchEvent(new W.Event('input', { bubbles: true }));
+  W.TX.stats.paint();
+}
+const sel = (a, b) => { const ta = $('tx-text'); ta.setSelectionRange(a, b); W.TX.panel.scope(); };
+const file = (parts, name, type = 'text/plain') => new W.File(parts, name, { type });
+const lastToast = () => { const t = [...D.querySelectorAll('.sui-toast')].pop(); return t ? t.textContent : ''; };
+
+describe('Slop Text: the counts', () => {
+  it('starts empty, with the empty state, zeros and the main button disabled', async () => {
+    await open();
+    W.TX.editor.load('');
+    W.TX.stats.paint(); W.TX.panel.footer();
+    expect($('tx-empty').hidden).toBe(false);
+    expect(num('words')).toBe('0');
+    expect($('tx-copy').disabled).toBe(true);
+    expect($('tx-copy').classList.contains('sui-primary')).toBe(true);
+    expect($('tx-scope').textContent).toContain('all of the text');
+  }, { timeout: 40000 });
+
+  it('counts as you type: words, characters, sentences, paragraphs, lines, reading and speaking time', async () => {
+    await type('Hello world. This is a test!\n\nA second paragraph here.');
+    expect([num('words'), num('chars'), num('nospace'), num('sentences'), num('paragraphs'), num('lines')]).toEqual(['10', '54', '44', '3', '2', '3']);
+    expect(num('read')).toBe('3 s');
+    expect($('tx-empty').hidden).toBe(true);
+    W.TX.panel.footer();
+    expect($('tx-copy').disabled).toBe(false);
+  });
+
+  it('a selection gets its own counts, and the tools say they change it', async () => {
+    sel(0, 11);
+    W.TX.stats.paint();
+    expect($('tx-sel').hidden).toBe(false);
+    expect($('tx-sel').textContent).toBe('Selected: 2 words, 11 characters');
+    expect($('tx-scope').textContent).toBe('The tools change the selected text (2 words).');
+    sel(0, 0); W.TX.stats.paint();
+    expect($('tx-sel').hidden).toBe(true);
+  });
+
+  it('script-aware: Chinese, Arabic and an emoji with a skin tone', async () => {
+    await type('你好，世界。\nمرحبا بالعالم\n👍🏽');
+    expect(num('chars')).toBe('22');
+    expect(num('sentences')).toBe('2');   // the emoji alone is no sentence
+    expect(Number(num('words'))).toBeGreaterThanOrEqual(4);
+  });
+
+  it('Copy counts puts every count on the clipboard as lines', async () => {
+    await type('One two three.');
+    copied = null;
+    $('tx-copy-counts').click();
+    await waitFor(() => copied);
+    expect(copied.split('\n')[0]).toBe('Words: 3');
+    expect(copied).toContain('Characters without spaces: 12');
+  });
+});
+
+describe('Slop Text: the tools and Undo', () => {
+  it('a case button changes only the selection, keeps it selected, and Undo brings it back', async () => {
+    await type('hello world and more');
+    sel(0, 11);
+    D.querySelector('[data-case="upper"]').click();
+    expect($('tx-text').value).toBe('HELLO WORLD and more');
+    expect([$('tx-text').selectionStart, $('tx-text').selectionEnd]).toEqual([0, 11]);
+    expect(lastToast()).toContain('Changed the selection to UPPER CASE');
+    await W.TX.editor.undo();
+    expect($('tx-text').value).toBe('hello world and more');
+  });
+
+  it('with nothing selected the whole text changes; every case', async () => {
+    await type('the return of the king');
+    sel(0, 0);
+    W.TX.tools.caseTo('title');
+    expect($('tx-text').value).toBe('The Return of the King');
+    W.TX.tools.caseTo('snake');
+    expect($('tx-text').value).toBe('the_return_of_the_king');
+    W.TX.tools.caseTo('camel');
+    expect($('tx-text').value).toBe('theReturnOfTheKing');
+    expect(W.TX.tools.caseTo('camel').ok).toBe(false);   // already so: nothing changes
+    expect(W.TX.editor.history.size).toBe(3);
+  });
+
+  it('line tools: sort, remove duplicates, number; the selection grows to whole lines', async () => {
+    await type('pear\napple\npear\n\ncherry');
+    sel(0, 0);
+    D.querySelector('[data-line="dedupe"]').click();
+    expect($('tx-text').value).toBe('pear\napple\n\ncherry');
+    expect(lastToast()).toContain('Removed 1 duplicate line');
+    D.querySelector('[data-line="sort"]').click();
+    expect($('tx-text').value).toBe('apple\ncherry\npear\n');
+    sel(8, 9);   // inside "cherry": its whole line is numbered
+    W.TX.tools.line('number');
+    expect($('tx-text').value).toBe('apple\n1. cherry\npear\n');
+    sel(0, 0);
+    expect(W.TX.tools.line('empty').message).toBe('There are no empty lines.');
+  });
+
+  it('Clean up: extra spaces and broken lines', async () => {
+    await type('A  line   that\nwas broken.\n\n\n\nNext.');
+    W.TX.tools.line('spaces');
+    expect($('tx-text').value).toBe('A line that\nwas broken.\n\nNext.');
+    W.TX.tools.line('join');
+    expect($('tx-text').value).toBe('A line that was broken.\n\nNext.');
+  });
+
+  it('Ctrl+Z outside the text box undoes the last tool; typing over it ends that step', async () => {
+    await type('b\na');
+    sel(0, 0);
+    W.TX.tools.line('sort');
+    expect($('tx-text').value).toBe('a\nb');
+    $('tx-copy-counts').focus();
+    D.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor(() => $('tx-text').value === 'b\na');
+    W.TX.tools.line('sort');
+    await type('typed over');
+    expect(W.TX.editor.history.size).toBe(0);
+  });
+});
+
+describe('Slop Text: find and replace', () => {
+  it('counts matches as you type, Next selects them, Replace all is one step', async () => {
+    await type('Cat cat concat CAT');
+    $('tx-find').value = 'cat';
+    await W.TX.find.set('cat');
+    expect($('tx-fstat').textContent).toBe('4 matches');
+    await W.TX.find.next(1);
+    expect([$('tx-text').selectionStart, $('tx-text').selectionEnd]).toEqual([0, 3]);
+    expect($('tx-fstat').textContent).toBe('1 of 4 matches');
+    $('tx-f-word').click();
+    await W.TX.find.count();
+    expect($('tx-fstat').textContent).toBe('3 matches');
+    $('tx-repl').value = 'dog';
+    expect(await W.TX.find.replaceAll()).toBe(3);
+    expect($('tx-text').value).toBe('dog dog concat dog');
+    await W.TX.editor.undo();
+    expect($('tx-text').value).toBe('Cat cat concat CAT');
+    $('tx-f-word').click();
+  });
+
+  it('regular expressions with groups; a mistake is said in plain words', async () => {
+    await type('John Smith\nJane Doe');
+    $('tx-f-re').click();
+    $('tx-repl').value = '$2, $1';
+    await W.TX.find.set('^(\\w+) (\\w+)$');
+    expect($('tx-fstat').textContent).toBe('2 matches');
+    await W.TX.find.replaceAll();
+    expect($('tx-text').value).toBe('Smith, John\nDoe, Jane');
+    await W.TX.find.set('(unclosed');
+    expect($('tx-fstat').dataset.kind).toBe('error');
+    expect($('tx-fstat').textContent).toBe('A bracket “(” is not closed, or a “)” has no partner.');
+  });
+
+  it('a pattern that takes too long is stopped and the page stays usable', async () => {
+    await type('a'.repeat(34) + 'b');
+    const t0 = performance.now();
+    await W.TX.find.set('^(a+)+$');
+    expect($('tx-fstat').textContent).toContain('takes too long');
+    expect(performance.now() - t0).toBeLessThan(8000);
+    await W.TX.find.set('b');
+    expect($('tx-fstat').textContent).toBe('1 match');
+    $('tx-f-re').click();
+  }, { timeout: 20000 });
+});
+
+describe('Slop Text: keywords, Compare, files', () => {
+  it('keyword density: common words left out, phrases, a keyword finds itself', async () => {
+    await type('The best coffee grinder is a burr coffee grinder. Coffee beans and coffee cups.');
+    const rows = () => [...D.querySelectorAll('#tx-kw-body tr')].map((r) => [r.cells[0].textContent, r.cells[1].textContent]);
+    expect(rows().slice(0, 2)).toEqual([['coffee', '4'], ['grinder', '2']]);
+    expect(rows().some(([w]) => w === 'the' || w === 'a')).toBe(false);
+    expect($('tx-kw-note').textContent).toContain('Common English words are left out.');
+    D.querySelector('#tx-kw-n [data-n="2"]').click();
+    expect(rows()).toEqual([['coffee grinder', '2']]);
+    D.querySelector('#tx-kw-n [data-n="1"]').click();
+    D.querySelector('.tx-kw-term').click();
+    await waitFor(() => $('tx-find').value === 'coffee' && $('tx-text').selectionEnd > $('tx-text').selectionStart);
+    expect($('tx-text').value.slice($('tx-text').selectionStart, $('tx-text').selectionEnd).toLowerCase()).toBe('coffee');
+  });
+
+  it('Compare: the other version, line by line with the changed words, and Swap', async () => {
+    await type('one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine');
+    $('tx-cmp-open').click();
+    expect($('tx-cmp-body').hidden).toBe(false);
+    await W.TX.compare.setOther('one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine changed\nten');
+    expect($('tx-cmp-sum').textContent).toBe('Lines: 1 changed, 1 added, 0 removed.');
+    expect(D.querySelectorAll('#tx-diff .tx-d-del').length).toBe(1);
+    expect(D.querySelector('#tx-diff .tx-d-ins ins').textContent).toContain('changed');
+    expect(D.querySelector('#tx-diff .tx-d-fold')).toBeTruthy();
+    await W.TX.compare.swap();
+    expect($('tx-text').value).toContain('ten');
+    await W.TX.compare.setOther($('tx-text').value);
+    expect($('tx-cmp-sum').textContent).toBe('The two texts are the same.');
+    $('tx-cmp-open').click();
+  });
+
+  it('files: UTF-8, UTF-16 with its mark and an old 8-bit file; binary refused; add at the end', async () => {
+    W.TX.editor.load('');
+    let r = await W.SlopIntake.take([file(['Hej på dig\r\n'], 'hej.txt')], { to: 'text' });
+    expect(r.added.length).toBe(1);
+    expect($('tx-text').value).toBe('Hej på dig\n');
+    expect(W.TX.io.fileName()).toBe('hej.txt');
+    const u16 = new Uint8Array([0xff, 0xfe, 0x48, 0, 0xe5, 0]);
+    expect(W.TX.io.decode(u16, 'a.txt')).toBe('Hå');
+    expect(W.TX.io.decode(new Uint8Array([0x47, 0x72, 0xe5]), 'b.txt')).toBe('Grå');
+    r = await W.SlopIntake.take([file([new Uint8Array([0x89, 0x50, 0, 0, 1, 2, 0, 3, 4])], 'pic.txt')], { to: 'text', mode: 'add' });
+    expect(r.skipped.length).toBe(1);
+    expect(r.skipped[0].reason).toContain('binary data');
+    r = await W.SlopIntake.take([file(['%PDF'], 'doc.pdf', 'application/pdf')], { to: 'text', mode: 'add' });
+    expect(r.added.length).toBe(0);
+    expect(r.refused[0].reason).toBe('doc.pdf is not a text file');   // a refused file is listed in skipped too
+    await W.SlopIntake.take([file(['More.'], 'more.md', 'text/markdown')], { to: 'text', mode: 'add' });
+    expect($('tx-text').value).toBe('Hej på dig\n\nMore.');
+  });
+
+  it('Copy text, Download and the commands (Ctrl+Enter copies)', async () => {
+    copied = null;
+    D.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
+    await waitFor(() => copied !== null);
+    expect(copied).toBe('Hej på dig\n\nMore.');
+    expect(W.SlopCmd.get('text.copy').keys).toEqual(['Mod+Enter']);
+    let got = null;
+    W.SlopUI.download = (blob, name) => { got = name; };
+    $('tx-download').click();
+    expect(got).toBe('hej.txt');
+    sel(0, 0);   // the added part was left selected: the command now changes all of it
+    W.SlopCmd.run('text.case.upper');
+    expect($('tx-text').value).toBe('HEJ PÅ DIG\n\nMORE.');
+    expect(W.SlopCmd.get('text.line.sort-desc').title).toBe('Sort Z to A');
+  });
+});
+run({ name: 'Slop Text' });
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Speak in Swedish</title>
+  <!-- Covers: speak/index.html, speak/i18n/index.js, speak/i18n/sv/app.js, speak/i18n/sv/save.js, speak/js/main.js, speak/js/settings.js, speak/js/view.js, speak/js/save.js, speak/js/commands.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script src="app-sv.js"></script>
+  <script>
+  AppSv.spec({
+    name: 'Slop Speak', path: '../../speak/index.html', ns: 'speak',
+    ready: (doc) => doc.querySelector('#sp-panel .sf-h') && doc.querySelector('#sp-play'),
+    checks: [
+      ['#sp-play', 'Läs upp', 'Read aloud'],
+      ['#sp-make', 'Spara som ljud', 'Save as audio'],
+      ['#sp-panel-open', 'Röst och hastighet', 'Voice and speed'],
+      ['#sp-sample', 'Prova med ett exempel', 'Try a sample'],
+      ['#sp-empty .sp-empty-title', 'läsas upp', 'read aloud'],
+      ['#sp-try', 'Prova rösten', 'Try this voice'],
+      ['#sp-text', 'Klistra in eller skriv', 'Paste or type', 'placeholder'],
+      ['#sp-reader', 'mening för mening', 'sentence by sentence', 'aria-label'],
+    ],
+  });
+  SlopTest.run({ name: 'Slop Speak in Swedish' });
+  </script>
+</body>
+</html>

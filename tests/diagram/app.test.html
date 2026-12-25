@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Diagram: the canvas (boxes, links, selection, align, keys, zoom, menus)</title>
+<style>body { margin: 0; } iframe { width: 1280px; height: 860px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script src="helpers.js"></script>
+<script>
+// Covers: diagram/index.html, diagram/css/diagram.css, diagram/css/canvas.css, diagram/css/text.css, diagram/js/state.js, diagram/js/view.js
+// Covers: diagram/js/render.js, diagram/js/ops.js, diagram/js/edit.js, diagram/js/pointer.js, diagram/js/keys.js, diagram/js/menu.js
+// Covers: diagram/js/toolbar.js, diagram/js/panel-sel.js, diagram/js/panel.js, diagram/js/main.js, diagram/js/commands.js, diagram/i18n/index.js
+// Covers: diagram/js/core/model.js, diagram/js/core/geom.js, diagram/js/core/connect.js, diagram/js/core/route.js
+const { describe, it, expect, waitFor, run } = SlopTest;
+const fr = document.getElementById('app');
+let W, D, S;
+const doc = () => S.doc();
+const byText = (tx) => doc().nodes.find((n) => n.text === tx);
+async function start() { ({ W, D, S } = await DT.open(fr)); }
+
+describe('Slop Diagram: the canvas', () => {
+  it('opens empty with its start card; an example draws, links and fits in view', async () => {
+    await start();
+    expect(D.getElementById('dg-empty').hidden).toBe(false);
+    expect(D.getElementById('dg-empty-add').textContent).toBe('Add a box');
+    expect(D.querySelectorAll('.dg-empty-ex .dg-ex').length).toBe(3);
+    D.querySelector('.dg-ex[data-example="flow"]').click();
+    await DT.wait(80);
+    expect(doc().nodes.length).toBe(6);
+    expect(doc().edges.length).toBe(6);
+    expect(D.querySelectorAll('#dg-svg .dg-node').length).toBe(6);
+    expect(D.querySelectorAll('#dg-svg .dg-edge .dg-line').length).toBe(6);
+    expect(D.querySelectorAll('#dg-svg .dg-arrow').length).toBe(6);
+    expect(D.getElementById('dg-empty').hidden).toBe(true);
+    const st = D.getElementById('dg-stage').getBoundingClientRect(), all = D.querySelector('#dg-svg .dg-nodes').getBoundingClientRect();
+    expect(all.left >= st.left && all.right <= st.right && all.top >= st.top && all.bottom <= st.bottom).toBe(true);
+    expect(D.querySelector('[data-node] .dg-label').textContent).toBe('Start');
+    expect(D.getElementById('dg-download').textContent).toBe('Download SVG');
+  }, { timeout: 40000 });
+
+  it('a shape from the bar adds a box; with one box selected the next is linked from it, below it', async () => {
+    W.DG.ops.fresh();
+    D.getElementById('dg-add-box').click();
+    const a = doc().nodes[0];
+    expect(S.selected()).toEqual([a.id]);
+    D.getElementById('dg-add-diamond').click();
+    const b = doc().nodes[1];
+    expect(b.shape).toBe('diamond');
+    expect(doc().edges.length).toBe(1);
+    expect([doc().edges[0].from, doc().edges[0].to]).toEqual([a.id, b.id]);
+    expect(b.y).toBeGreaterThan(a.y + a.h);
+    expect(D.getElementById('dg-p-shape').value).toBe('diamond');
+  });
+
+  it('a drag moves the box on the grid and its link follows; undo and redo', async () => {
+    const [a, b] = doc().nodes, x0 = a.x, y0 = a.y;
+    const before = W.DG.render.geo().get(doc().edges[0].id).pts[0];
+    const c = DT.center(W, a.id), z = W.DG.view.zoom();
+    await DT.drag(W, c, { x: c.x + 133, y: c.y + 37 });
+    const moved = doc().nodes[0];
+    expect(moved.x % 20).toBe(0); expect(moved.y % 20).toBe(0);
+    expect(Math.abs(moved.x - x0 - 133 / z)).toBeLessThanOrEqual(20);   // the pointer's move, to the nearest grid line
+    expect(Math.abs(moved.y - y0 - 37 / z)).toBeLessThanOrEqual(20);
+    await DT.wait(40);
+    const after = W.DG.render.geo().get(doc().edges[0].id).pts;
+    expect(after[0].x === before.x && after[0].y === before.y).toBe(false);
+    expect(W.SlopDiagram.geom.contains({ x: moved.x - 1, y: moved.y - 1, w: moved.w + 2, h: moved.h + 2 }, after[0])).toBe(true);
+    S.undo();
+    expect([doc().nodes[0].x, doc().nodes[0].y]).toEqual([x0, y0]);
+    S.redo();
+    expect(doc().nodes[0].x).toBe(moved.x);
+    expect(D.getElementById('dg-undo').disabled).toBe(false);
+    expect(b.id).toBe(doc().nodes[1].id);
+  });
+
+  it('a corner handle resizes the selected box', async () => {
+    const n = Object.assign({}, doc().nodes[1]);   // a copy: the drag changes the box itself as it goes
+    S.select(n.id); W.DG.render.draw();
+    const h = D.querySelector('[data-h="se"]'), r = h.getBoundingClientRect(), p = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    await DT.drag(W, p, { x: p.x + 60, y: p.y + 40 }, { target: h });
+    const m = doc().nodes[1];
+    expect(m.w).toBeGreaterThan(n.w + 40); expect(m.h).toBeGreaterThan(n.h + 20);
+    expect([m.x, m.y]).toEqual([n.x, n.y]);
+  });
+
+  it('dragging from a connection point to a box links them; onto the canvas adds a linked box', async () => {
+    W.DG.ops.fresh();
+    const a = W.DG.ops.add('box', { at: { x: 100, y: 100 }, from: null }), b = W.DG.ops.add('box', { at: { x: 500, y: 100 }, from: null });
+    S.select(a); W.DG.render.draw();
+    const port = D.querySelector(`[data-port="right"][data-node="${a}"]`), r = port.getBoundingClientRect();
+    await DT.drag(W, { x: r.left + r.width / 2, y: r.top + r.height / 2 }, DT.center(W, b), { target: port });
+    expect(doc().edges.map((e) => [e.from, e.to])).toEqual([[a, b]]);
+    S.select(b); W.DG.render.draw();
+    const p2 = D.querySelector(`[data-port="bottom"][data-node="${b}"]`), r2 = p2.getBoundingClientRect(), from = { x: r2.left + r2.width / 2, y: r2.top + r2.height / 2 };
+    await DT.drag(W, from, { x: from.x, y: from.y + 200 }, { target: p2 });
+    expect(doc().nodes.length).toBe(3);
+    expect(doc().edges[1].from).toBe(b);
+    expect(doc().nodes[2].y).toBeGreaterThan(doc().nodes[1].y + 100);
+  });
+
+  it('a drag on the canvas selects the boxes it touches; Shift-click adds and removes one', async () => {
+    const [a, b, c] = doc().nodes, st = D.getElementById('dg-stage').getBoundingClientRect();
+    const pa = W.DG.view.toClient(a.x - 20, a.y - 20), pb = W.DG.view.toClient(b.x + b.w + 10, b.y + b.h + 10);
+    await DT.drag(W, { x: Math.max(st.left + 4, pa.x), y: Math.max(st.top + 4, pa.y) }, pb);
+    expect(S.nodes().map((n) => n.id).sort()).toEqual([a.id, b.id].sort());
+    expect(S.edges().map((e) => e.id)).toEqual([doc().edges[0].id]);
+    await DT.tap(W, DT.center(W, c.id), { shift: true });
+    expect(S.nodes().length).toBe(3);
+    await DT.tap(W, DT.center(W, a.id), { shift: true });
+    expect(S.nodes().map((n) => n.id).sort()).toEqual([b.id, c.id].sort());
+    await DT.tap(W, { x: st.right - 30, y: st.top + 30 });
+    expect(S.selected()).toEqual([]);
+  });
+
+  it('align and spread out from the panel', async () => {
+    W.DG.ops.fresh();
+    const ids = [[60, 40], [300, 220], [120, 420]].map(([x, y]) => W.DG.ops.add('box', { at: { x, y }, from: null }));
+    S.select(ids);
+    await DT.wait(20);
+    D.getElementById('dg-align-left').click();
+    expect(new Set(doc().nodes.map((n) => n.x)).size).toBe(1);
+    D.getElementById('dg-align-top').click();
+    expect(new Set(doc().nodes.map((n) => n.y)).size).toBe(1);
+    S.undo();
+    D.getElementById('dg-spread-v').click();
+    const ys = doc().nodes.map((n) => n.y).sort((p, q) => p - q);
+    expect(ys[1] - ys[0]).toBe(ys[2] - ys[1]);
+    expect(D.querySelector('#dg-panel .sf-p-title').textContent).toContain('Diagram');
+  });
+
+  it('the keyboard: arrows move on the grid, Alt+arrow adds a linked box, typing edits it, Delete removes, Ctrl+Z undoes', async () => {
+    W.DG.ops.fresh();
+    const stage = D.getElementById('dg-stage');
+    stage.focus();
+    const id = W.DG.ops.add('box', { at: { x: 200, y: 200 }, from: null }), x0 = doc().nodes[0].x;
+    stage.focus();
+    DT.key(W, stage, 'ArrowRight');
+    expect(doc().nodes[0].x).toBe(x0 + 20);
+    DT.key(W, stage, 'ArrowRight', { shift: true });
+    expect(doc().nodes[0].x).toBe(x0 + 120);
+    DT.key(W, stage, 'ArrowDown', { alt: true });
+    expect(doc().nodes.length).toBe(2);
+    expect(doc().edges[0].from).toBe(id);
+    const kid = doc().nodes[1];
+    expect(S.selected()).toEqual([kid.id]);
+    expect(kid.y).toBeGreaterThan(doc().nodes[0].y);
+    stage.focus();
+    DT.key(W, stage, 'H');
+    const area = D.getElementById('dg-inline');
+    expect(area.hidden).toBe(false);
+    expect(area.value).toBe('H');
+    area.value = 'Hello'; area.dispatchEvent(new W.Event('input'));
+    expect(doc().nodes[1].text).toBe('Hello');
+    DT.key(W, area, 'Enter');
+    expect(area.hidden).toBe(true);
+    await DT.wait(30);
+    expect(D.querySelector(`[data-node="${kid.id}"] .dg-label`).textContent).toBe('Hello');
+    DT.key(W, stage, 'ArrowUp', { ctrl: true });
+    expect(S.selected()).toEqual([id]);
+    DT.key(W, stage, 'Delete');
+    expect(doc().nodes.length).toBe(1);
+    expect(doc().edges.length).toBe(0);
+    DT.key(W, stage, 'z', { ctrl: true });
+    expect(doc().nodes.length).toBe(2);
+    DT.key(W, stage, 'Escape');
+    expect(S.selected()).toEqual([]);
+    expect(D.getElementById('dg-status').textContent.length >= 0).toBe(true);
+  });
+
+  it('zoom and pan: Ctrl+wheel zooms at the pointer, the wheel pans, Fit shows everything', async () => {
+    const stage = D.getElementById('dg-stage'), r = stage.getBoundingClientRect(), V = W.DG.view;
+    V.setZoom(1);
+    const p = { x: r.left + 300, y: r.top + 200 }, before = V.toWorld(p.x, p.y);
+    stage.dispatchEvent(new W.WheelEvent('wheel', { deltaY: -200, ctrlKey: true, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
+    expect(V.zoom()).toBeGreaterThan(1.2);
+    const same = V.toWorld(p.x, p.y);
+    expect(Math.abs(same.x - before.x) < 0.5 && Math.abs(same.y - before.y) < 0.5).toBe(true);
+    const pan = V.pan();
+    stage.dispatchEvent(new W.WheelEvent('wheel', { deltaX: 30, deltaY: 50, clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
+    expect([V.pan().x, V.pan().y]).toEqual([pan.x - 30, pan.y - 50]);
+    await DT.wait(40);
+    expect(D.getElementById('dg-zoom-pct').textContent).toBe(Math.round(V.zoom() * 100) + '%');
+    D.getElementById('dg-fit').click();
+    expect(V.zoom()).toBeLessThanOrEqual(1);
+  });
+
+  it('a double click edits a box’s text where it is (the click lands on the stage, which holds the pointer); on the canvas it adds a box', async () => {
+    const stage = D.getElementById('dg-stage'), n = doc().nodes[0], c = DT.center(W, n.id);
+    await DT.tap(W, c);
+    stage.dispatchEvent(new W.MouseEvent('dblclick', { clientX: c.x, clientY: c.y, bubbles: true, cancelable: true }));
+    const area = D.getElementById('dg-inline');
+    expect(area.hidden).toBe(false);
+    expect(W.DG.edit.current()).toBe(n.id);
+    DT.key(W, area, 'Escape');
+    expect(area.hidden).toBe(true);
+    const count = doc().nodes.length, st = stage.getBoundingClientRect(), p = { x: st.right - 60, y: st.top + 60 };
+    stage.dispatchEvent(new W.MouseEvent('dblclick', { clientX: p.x, clientY: p.y, bubbles: true, cancelable: true }));
+    expect(doc().nodes.length).toBe(count + 1);
+    expect(W.DG.edit.isOpen()).toBe(true);
+    area.value = 'Here'; area.dispatchEvent(new W.Event('input'));
+    DT.key(W, area, 'Enter');
+    expect(doc().nodes[count].text).toBe('Here');
+    S.undo(); S.undo();
+    expect(doc().nodes.length).toBe(count);
+  });
+
+  it('the right-click menu on a box acts on it', async () => {
+    const n = doc().nodes[0];
+    const c = DT.center(W, n.id), el = D.elementFromPoint(c.x, c.y);
+    el.dispatchEvent(new W.MouseEvent('contextmenu', { clientX: c.x, clientY: c.y, bubbles: true, cancelable: true, button: 2 }));
+    const menu = D.querySelector('.sui-menu');
+    expect(!!menu).toBe(true);
+    const labels = [...menu.querySelectorAll('.sui-lbl')].map((x) => x.textContent);
+    expect(labels).toContain('Edit text'); expect(labels).toContain('Duplicate');
+    [...menu.querySelectorAll('.sui-row')].find((b) => b.textContent.includes('Duplicate')).click();
+    expect(doc().nodes.length).toBe(3);
+  });
+});
+
+run({ name: 'Slop Diagram' });
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+/* The typeface page, English: the page's own text (typeface/index.html, typeface/typeface.js). {brand} is the site's
+ * name (brand/brand.json); the family's own name, styles and sources come from its manifest and are not translated.
+ * Rules: shared/i18n/APPS-HOWTO.md. */
+window.SlopI18n && window.SlopI18n.add('en', {
+  'typeface.home_aria': '{brand}, home',
+  'typeface.sections': 'Sections',
+  'typeface.tab': 'Typeface',
+  'typeface.kicker': 'Typeface',
+  'typeface.lede': 'The type family of this site: a sans, a serif, a mono and a condensed face, made from open-source fonts and free to use, change and share under the SIL Open Font License.',
+  'typeface.download': 'Download the fonts (zip)',
+  'typeface.licence': 'Licence (OFL.txt)',
+  'typeface.fontlog': 'What changed (FONTLOG.txt)',
+  'typeface.version': 'Version {version} · {licence}',
+  'typeface.styles.title': 'Styles',
+  'typeface.styles.body': 'Every style, its weights and its italic. Each family is a variable font where its source is one: any weight in the range works.',
+  'typeface.features.title': 'Stylistic sets and the drip ligature',
+  'typeface.features.body': 'Each line shows the default, then the set switched on (font-feature-settings). The drip ligature is discretionary: font-variant-ligatures: discretionary-ligatures.',
+  'typeface.glyphs.title': 'Glyphs',
+  'typeface.glyphs.body': 'The marks in the Private Use Area, then the Latin set, Swedish included.',
+  'typeface.tester.title': 'Type tester',
+  'typeface.tester.style': 'Style',
+  'typeface.tester.size': 'Size',
+  'typeface.tester.weight': 'Weight',
+  'typeface.tester.italic': 'Italic',
+  'typeface.tester.sample': 'Type to try the typeface',
+  'typeface.meta.weights': 'weights {min}–{max}',
+  'typeface.meta.italic': 'italic',
+  'typeface.meta.width': 'width {stretch} and up',
+  'typeface.meta.from': 'from {upstream}',
+  'typeface.credits': 'The fonts: SIL Open Font License 1.1, modified from {upstream} (their copyright lines are in OFL.txt).',
+  'typeface.code': 'The site\'s code: MIT.',
+});

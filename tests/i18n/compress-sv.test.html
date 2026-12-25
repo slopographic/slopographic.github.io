@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Compress in Swedish</title>
+  <!-- Covers: compress/i18n/index.js, compress/i18n/sv/app.js, compress/i18n/sv/panel.js, compress/index.html, compress/js/app/panel.js, compress/js/app/foot.js, compress/js/app/list.js, compress/js/app/view.js, compress/js/app/commands.js, compress/js/app/main.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, beforeEach, afterEach, expect, waitFor } = SlopTest;
+  const frames = [];
+  function open(lang) {
+    if (lang) localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: lang } } }));
+    const f = document.createElement('iframe');
+    f.src = '../../compress/index.html';
+    document.body.append(f);
+    frames.push(f);
+    return waitFor(() => { try { const W = f.contentWindow; return W.SlopCompress.app && W.document.body.classList.contains('ready') && W.document.getElementById('cp-go'); } catch (e) { return false; } }, { timeout: 30000 }).then(() => f);
+  }
+  const KEY = /(^|[\s(“"'«”])(compress|ui|menu|shell|nav)\.[a-z0-9_]+\.?[a-zA-Z0-9_.]*[a-zA-Z0-9_]/;
+  function visible(doc) {
+    const out = [doc.body.innerText];
+    for (const el of doc.querySelectorAll('[title], [aria-label], [placeholder]')) out.push(el.getAttribute('title') || '', el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '');
+    return out.join('\n');
+  }
+
+  describe('Slop Compress in Swedish', () => {
+    beforeEach(() => { localStorage.clear(); });
+    afterEach(() => { frames.splice(0).forEach((f) => f.remove()); localStorage.clear(); });
+
+    it('the welcome, the panel, the list and the view are Swedish, with no key showing', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      expect(doc.documentElement.getAttribute('lang')).toBe('sv');
+      expect(doc.querySelector('.cp-hello').textContent).toBe('Gör bilder mindre, direkt i webbläsaren');
+      expect(doc.getElementById('cp-go').textContent).toBe('Lägg till bilder…');
+      expect(doc.getElementById('cp-mode-size').textContent).toBe('Filstorlek');
+      const c = doc.createElement('canvas'); c.width = 320; c.height = 200;
+      c.getContext('2d').fillRect(0, 0, 160, 200);
+      const file = new File([await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.95))], 'bild.jpg', { type: 'image/jpeg' });
+      await W.SlopIntake.take([file], { to: 'compress' });
+      await waitFor(() => W.SlopCompress.items.all().every((x) => x.status === 'done') && doc.getElementById('cp-go').textContent === 'Ladda ned', { timeout: 20000 });
+      expect(doc.getElementById('cp-facts').textContent).toMatch(/Original .*Komprimerad/);
+      expect(doc.getElementById('cp-format-auto').textContent).toBe('Auto');
+      expect(doc.getElementById('cp-meta').options[0].textContent).toBe('Ta bort allt');
+      const titles = W.SlopCmd.list().filter((x) => x.id.startsWith('cp.') && !x.hidden).map((x) => x.title);
+      expect(titles).toContain('Ladda ned alla (ZIP)');
+      expect(KEY.test(visible(doc))).toBe(false);
+    }, { timeout: 40000 });
+
+    it('switching to English live switches back', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      W.SlopI18n.set('en');
+      await waitFor(() => doc.querySelector('.cp-hello').textContent === 'Make pictures smaller, right in your browser' && doc.getElementById('cp-mode-size').textContent === 'File size', { timeout: 20000 });
+      expect(doc.getElementById('cp-go').textContent).toBe('Add pictures…');
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Compress in Swedish' });
+  </script>
+</body>
+</html>

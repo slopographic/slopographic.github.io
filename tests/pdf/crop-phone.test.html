@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slop PDF Crop on a 390 px phone</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; width: 390px; height: 844px; }</style>
+</head>
+<body>
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script src="pdf.helpers.js"></script>
+  <script>
+  /* Crop on a phone (390 × 844): the crop box fits the screen, a finger drags its handles (44 px hit areas), the panel is
+     the bottom sheet, and nothing scrolls the page sideways.
+     Covers: pdf/js/crop/stage.js, pdf/js/crop/panel.js, pdf/css/crop.css, pdf/js/crop/crop.js */
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let W, D;
+  const noSideways = () => {
+    const se = D.scrollingElement;
+    expect([se.scrollWidth <= W.innerWidth, W.scrollX]).toEqual([true, 0]);
+  };
+  function touch(type, el, x, y) {
+    el.dispatchEvent(new W.PointerEvent(type, { clientX: x, clientY: y, pointerId: 11, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, bubbles: true, cancelable: true }));
+  }
+
+  describe('Crop at 390 × 844', () => {
+    it('opens over the page, fits the width, and the page does not scroll sideways', async () => {
+      W = await PT.boot();
+      D = W.document;
+      D.head.append(Object.assign(D.createElement('style'), { textContent: '* { transition: none !important; }' }));
+      PT.reset();
+      await PT.open(await PT.makePdf([{ w: 595, h: 842, text: 'Phone crop' }, { w: 595, h: 842, text: 'Two' }]), 'phone.pdf');
+      PT.A.openPage(PT.E.state.pages[0].id);
+      PT.A.openCrop([PT.E.state.pages[0].id]);
+      await waitFor(() => W.SP.crop.isOpen() && D.querySelector('.crop-stage.loaded'), { timeout: 20000 });
+      await sleep(200);
+      const st = D.querySelector('.crop-stage').getBoundingClientRect(), sh = D.querySelector('.crop-sheet').getBoundingClientRect();
+      expect(st.width > 300 && st.right <= 390 && st.left >= 0).toBe(true, 'stage ' + st.left + '..' + st.right);
+      expect(sh.left >= st.left && sh.right <= st.right).toBe(true);
+      noSideways();
+      // the handles have a finger-sized hit area
+      const hd = D.querySelector('.crop-h.h-se'), after = W.getComputedStyle(hd, '::after');
+      if (W.matchMedia('(pointer: coarse)').matches) expect(parseFloat(after.width) >= 44).toBe(true);
+      expect(hd.getBoundingClientRect().width >= 12).toBe(true);
+    }, { timeout: 60000 });
+
+    it('a finger drags the corner handle in, and the box follows; Crop gives a cropped page', async () => {
+      const G = W.SP.crop.stage, s = D.querySelector('.crop-sheet').getBoundingClientRect().width / G.size().w;
+      G.setRect({ x: 0, y: 0, w: 500, h: 700 });
+      const h2 = D.querySelector('.crop-h.h-se').getBoundingClientRect(), hx = h2.left + h2.width / 2, hy = h2.top + h2.height / 2;
+      touch('pointerdown', D.querySelector('.crop-h.h-se'), hx, hy);
+      touch('pointermove', D.querySelector('.crop-stage'), hx - 20, hy - 30);
+      touch('pointermove', D.querySelector('.crop-stage'), hx - 40, hy - 60);
+      touch('pointerup', D.querySelector('.crop-stage'), hx - 40, hy - 60);
+      const got = G.rect();
+      expect(Math.abs(got.w - (500 - 40 / s)) < 1.5 && Math.abs(got.h - (700 - 60 / s)) < 1.5).toBe(true, JSON.stringify(got));
+      noSideways();
+      await W.SP.crop.apply();
+      expect(!!PT.E.state.pages[0].crop).toBe(true);
+      expect(W.SP.crop.isOpen()).toBe(false);
+      await sleep(200);
+      noSideways();
+    }, { timeout: 30000 });
+  });
+  SlopTest.run({ name: 'Slop PDF Crop on a phone' });
+  </script>
+</body>
+</html>

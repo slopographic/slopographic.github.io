@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop Free Transform: Distort, Skew and Perspective (corners that move on their own)</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style>
+</head>
+<body>
+  <!-- Covers: photoslop/js/tools/transform-quad.js, photoslop/js/tools/quad-warp.js, photoslop/js/tools/transform.js,
+       photoslop/js/ui/menus.js, photoslop/js/ui/chrome.js, photoslop/index.html -->
+  <script src="../harness.js"></script>
+  <script src="fresh-app.js"></script>
+  <script>
+  const { describe, it, expect } = SlopTest;
+  let W, win;
+  const scr = (x, y) => { const r = W.V.el.getBoundingClientRect(); return { x: r.left + W.V.ox + x * W.V.zoom, y: r.top + W.V.oy + y * W.V.zoom }; };
+  function ptr(type, x, y, opts = {}) { W.V.el.dispatchEvent(new win.PointerEvent(type, Object.assign({ clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerId: 9, pointerType: 'mouse', bubbles: true, cancelable: true }, opts))); }
+  /** A drag through document points (first = pointer down, last = pointer up). */
+  function drag(pts, opts = {}) {
+    const a = scr(...pts[0]); ptr('pointerdown', a.x, a.y, opts);
+    for (const q of pts.slice(1)) { const b = scr(...q); ptr('pointermove', b.x, b.y, opts); }
+    const z = scr(...pts[pts.length - 1]); ptr('pointerup', z.x, z.y, opts);
+  }
+  const key = (k) => win.document.body.dispatchEvent(new win.KeyboardEvent('keydown', { code: k, key: k, bubbles: true, cancelable: true }));
+  /** Pixel [r,g,b,a] of the active layer at a document point (transparent outside it). */
+  const at = (x, y) => { const L = W.activeLayer(), lx = x - L.x, ly = y - L.y; if (lx < 0 || ly < 0 || lx >= L.canvas.width || ly >= L.canvas.height) return [0, 0, 0, 0]; return [...L.canvas.getContext('2d').getImageData(lx, ly, 1, 1).data]; };
+  const pts = () => W.tfCorners().map((p) => [Math.round(p.x), Math.round(p.y)]);
+  /** A 200 × 100 document with a red 40 × 30 box at 60, 30 on its own layer: its corners are 60,30 100,30 100,60 60,60. */
+  function scene(name) {
+    W.newDocTab(200, 100, 'transparent', name); W.actualPixels(); W.selectTool('move');
+    const c = W.mkCanvas(200, 100), g = W.cx(c); g.fillStyle = '#ff0000'; g.fillRect(60, 30, 40, 30);
+    W.addLayer({ name: 'Box', canvas: c }, 'Add Box');
+  }
+  /** The item at group › … › label in the menus. */
+  function menuItem(group, label) {
+    const find = (list) => list.reduce((a, it) => a || (it && typeof it === 'object' ? (it.label === label ? it : it.sub ? find(it.sub) : null) : null), null);
+    return find(W.MENUS.find(([n]) => n === group)[1]);
+  }
+
+  describe('Free Transform with corners that move on their own', () => {
+    it('Distort: a corner drag moves only that corner; Enter warps the pixels there in one undo step', async () => {
+      ({ win, W } = await freshApp());
+      scene('Distort');
+      const steps = W.Hist.idx;
+      menuItem('Edit', 'Distort').act();
+      expect([W.TRANSFORM.active, W.TRANSFORM.mode]).toEqual([true, 'distort']);
+      drag([[100, 60], [115, 70], [130, 80]]);
+      expect(pts()).toEqual([[60, 30], [100, 30], [130, 80], [60, 60]]);
+      key('Enter');
+      expect(W.TRANSFORM.active).toBe(false);
+      expect(W.Hist.idx).toBe(steps + 1);
+      expect(W.Hist.states[W.Hist.idx].label).toBe('Free Transform');
+      expect(at(124, 74)[0] > 200 && at(124, 74)[3] > 200).toBe(true);   // near the moved corner, inside the new shape
+      expect(at(62, 32)[3]).toBe(255);
+      expect(at(125, 40)[3]).toBe(0);   // right of the old box, above the new right side
+      W.undo();
+      const L = W.activeLayer();
+      expect(W.alphaBounds(L.canvas).w).toBe(40);
+    }, { timeout: 40000 });
+
+    it('in plain Free Transform, Cmd/Ctrl-dragging a layer box corner distorts it, and Escape puts everything back', () => {
+      scene('Ctrl');
+      const before = W.activeLayer().canvas;
+      drag([[60, 30], [55, 25], [50, 20]], { metaKey: true });
+      expect(W.TRANSFORM.active).toBe(true);
+      expect(pts()).toEqual([[50, 20], [100, 30], [100, 60], [60, 60]]);
+      key('Escape');
+      expect(W.TRANSFORM.active).toBe(false);
+      expect(W.activeLayer().canvas).toBe(before);
+    });
+
+    it('Skew: a side slides along itself only; Perspective moves the facing corner the other way', () => {
+      scene('Skew');
+      W.startTransformMode('skew');
+      drag([[80, 30], [90, 35], [100, 40]]);
+      expect(pts()).toEqual([[80, 30], [120, 30], [100, 60], [60, 60]]);
+      key('Escape');
+      W.startTransformMode('perspective');
+      drag([[60, 30], [65, 31], [70, 31]]);
+      expect(pts()).toEqual([[70, 30], [90, 30], [100, 60], [60, 60]]);
+      key('Enter');
+      expect(at(80, 31)[3]).toBe(255);
+      expect(at(62, 31)[3]).toBe(0);    // the top-left corner moved in
+    });
+
+    it('a corner dragged across the box (a bow tie) is refused: the box keeps its last good shape', () => {
+      scene('Bow tie');
+      W.startTransformMode('distort');
+      drag([[100, 60], [40, 20]]);
+      expect(W.TRANSFORM.quad).toBe(null);
+      expect(pts()).toEqual([[60, 30], [100, 30], [100, 60], [60, 60]]);
+      key('Escape');
+    });
+
+    it('the Free Transform options bar has the Mode list, and the Edit and Layer menus have the three commands', () => {
+      scene('Bar');
+      W.startTransform();
+      const sel = win.document.querySelector('#options select[aria-label="Mode"]');
+      expect([...sel.options].map((o) => o.textContent)).toEqual(['Free', 'Skew', 'Distort', 'Perspective']);
+      sel.value = 'skew'; sel.dispatchEvent(new win.Event('change'));
+      expect(W.TRANSFORM.mode).toBe('skew');
+      key('Escape');
+      for (const g of ['Edit', 'Layer']) for (const l of ['Skew', 'Distort', 'Perspective']) expect(!!menuItem(g, l)).toBe(true);
+    });
+  });
+  SlopTest.run({ name: 'PhotoSlop Distort, Skew and Perspective' });
+  </script>
+</body>
+</html>

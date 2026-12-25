@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop filter dialog tests</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style>
+</head>
+<body>
+  <!-- Covers: photoslop/js/ui/filter-dialog.js, photoslop/js/layers/fill-layer.js -->
+  <script src="../harness.js"></script>
+  <script src="fresh-app.js"></script>
+  <script>
+  const { describe, it, expect, waitFor } = SlopTest;
+  let W, win;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const pixel = (c, x, y) => [...c.getContext('2d', { willReadFrequently: true }).getImageData(x, y, 1, 1).data];
+  const openDlg = () => [...win.document.querySelectorAll('.sui-dlg.sui-filter')].filter((d) => !d.closest('.sui-out')).pop();
+  const dlgButton = (label) => [...openDlg().querySelectorAll('.sui-btn')].find((b) => b.textContent === label);
+  /** A 200×120 document whose active layer 'Ink' is black on the left half and white on the right. */
+  function scene(name) {
+    W.newDocTab(200, 120, '#ffffff', name); W.selectTool('move');
+    const c = W.mkCanvas(200, 120), g = W.cx(c); g.fillStyle = '#000'; g.fillRect(0, 0, 100, 120); g.fillStyle = '#fff'; g.fillRect(100, 0, 100, 120);
+    W.addLayer({ name: 'Ink', canvas: c }, 'Add Ink');
+    return W.activeLayer();
+  }
+  async function openBlur() { W.runFilter('gauss'); await waitFor(() => openDlg(), { timeout: 5000 }); await sleep(80); }
+
+  describe('The docked filter dialog follows its document and layer', () => {
+    it('boots', async () => { ({ W, win } = await freshApp()); expect(typeof W.runFilter).toBe('function'); }, { timeout: 40000 });
+
+    it('switching to another tab cancels the dialog: no step in either document', async () => {
+      scene('B'); const B = W.CUR, nB = W.Hist.idx;
+      const L = scene('A'), A = W.CUR, nA = W.Hist.idx, canvas = L.canvas;
+      await openBlur();
+      W.switchToDoc(B);
+      await sleep(40);
+      expect(!!openDlg()).toBe(false);
+      expect(W.Hist.idx).toBe(nB);
+      W.switchToDoc(A);
+      expect(W.Hist.idx).toBe(nA);
+      expect(W.activeLayer().canvas).toBe(canvas);
+    });
+    it('a stroke on the layer while the dialog is open cancels it, and the stroke stays', async () => {
+      const L = scene('Stroke'); await openBlur();
+      const c = W.copyCanvas(L.canvas), g = W.cx(c); g.fillStyle = '#f00'; g.fillRect(150, 50, 10, 10);
+      W.patchLayer(L.id, { canvas: c }); W.commit('Brush');
+      await sleep(40);
+      expect(!!openDlg()).toBe(false);
+      expect(W.Hist.states[W.Hist.idx].label).toBe('Brush');
+      expect(pixel(W.activeLayer().canvas, 155, 55)).toEqual([255, 0, 0, 255]);
+    });
+    it('Undo while the dialog is open cancels it', async () => {
+      scene('Undo'); await openBlur();
+      const n = W.Hist.idx; W.undo();
+      await sleep(40);
+      expect(!!openDlg()).toBe(false);
+      expect(W.Hist.idx).toBe(n - 1);
+    });
+    it('with nothing changed, OK still applies the filter as one step', async () => {
+      scene('OK'); await openBlur();
+      const n = W.Hist.idx; dlgButton('OK').click();
+      await waitFor(() => W.Hist.idx === n + 1, { timeout: 8000 });
+      expect(W.Hist.states[W.Hist.idx].label).toBe('Gaussian Blur');
+      const p = pixel(W.activeLayer().canvas, 100, 60);
+      expect(p[0] > 20 && p[0] < 235).toBe(true);
+    });
+  });
+
+  describe('A filter rasterizes a solid colour layer', () => {
+    it('the filtered pixels survive Canvas Size, and the fill record is gone', async () => {
+      W.newDocTab(120, 80, '#ffffff', 'Fill');
+      await W.newSolidLayer('#3366cc');
+      W.runFilter('invert');
+      await waitFor(() => W.Hist.states[W.Hist.idx].label === 'Invert', { timeout: 8000 });
+      expect(W.activeLayer().fill).toBe(null);
+      W.resizeCanvas(130, 80, 0, 0, 'Canvas Size');
+      expect(pixel(W.activeLayer().canvas, 10 - W.activeLayer().x, 10 - W.activeLayer().y).slice(0, 3)).toEqual([0xcc, 0x99, 0x33]);
+    }, { timeout: 15000 });
+  });
+  SlopTest.run({ name: 'PhotoSlop filter dialog' });
+  </script>
+</body>
+</html>

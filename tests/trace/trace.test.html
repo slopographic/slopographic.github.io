@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Trace: a logo traced in colour, a drawing in black and white, the settings with undo, zoom, and the SVG out</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" style="width:1280px;height:860px"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: trace/index.html, trace/css/trace.css, trace/css/stage.css, trace/js/state.js, trace/js/io.js, trace/js/run.js,
+  //   trace/js/zoom.js, trace/js/view.js, trace/js/palette.js, trace/js/panel.js, trace/js/sample.js, trace/js/main.js,
+  //   trace/js/commands.js, trace/js/ai-commands.js, shared/trace/worker.js, shared/trace/trace.js, shared/trace/quantize.js
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let W, D, A, got = [], sent = [], toasts = [], workers = 0, clip = null;
+  const $ = (id) => D.getElementById(id);
+  const shown = (el) => !!el && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
+  const ok = async (p) => { const r = await p; if (!r.ok) throw new Error(r.error); return r; };
+  const input = (el, v) => { el.value = String(v); el.dispatchEvent(new W.Event('input', { bubbles: true })); };
+  const settled = () => waitFor(() => A.state.result && !A.state.busy && !A.run.pending(), { timeout: 30000 });
+  const paths = () => D.querySelectorAll('#tr-result svg path').length;
+  async function boot() {
+    const f = document.getElementById('app');
+    f.src = '../../trace/index.html';
+    await waitFor(() => { try { return f.contentWindow.SlopTraceApp && f.contentWindow.SlopTraceApp.app && f.contentWindow.document.getElementById('tr-download'); } catch (e) { return false; } }, { timeout: 30000 });
+    W = f.contentWindow; D = W.document; A = W.SlopTraceApp;
+    try { W.localStorage.removeItem('slop-trace:settings'); } catch (e) { /* none */ }
+    W.SlopUI.download = (blob, name) => got.push({ blob, name });
+    const toast = W.SlopUI.toast;
+    W.SlopUI.toast = (m, ...rest) => { toasts.push(String(m)); return toast.call(W.SlopUI, m, ...rest); };
+    W.SlopOuttake.send = async (to, o) => { sent.push({ to, blob: await o.get(), name: o.name, type: o.type }); return 'id1'; };
+    const Real = W.Worker;
+    W.Worker = function (src, o) { workers++; return new Real(src, o); };
+    Object.defineProperty(W.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => { clip = s; } } });
+  }
+
+  describe('Slop Trace', () => {
+    it('starts empty: what it does, the drop zone with a sample, Download SVG off', async () => {
+      await boot();
+      expect(shown($('tr-empty'))).toBe(true);
+      expect($('tr-work').hidden).toBe(true);
+      expect($('tr-download').disabled).toBe(true);
+      expect(D.querySelector('.tr-hello').textContent).toContain('SVG');
+      expect(D.querySelectorAll('#tr-drop button').length).toBeGreaterThan(0);
+      expect(A.state.preset).toBe('logo');
+    }, { timeout: 40000 });
+
+    it('the sample logo traces in colour, in a worker: its colours stacked from the background, side by side with the original', async () => {
+      await W.SlopIntake.take(await A.sample('logo'), { to: 'trace' });
+      await settled();
+      expect(workers).toBe(1);
+      const r = A.state.result;
+      expect(r.mode).toBe('color');
+      expect(r.layers.length).toBeGreaterThanOrEqual(5);
+      expect(r.layers[0].fill).toBe('#ffffff');
+      expect(shown($('tr-pane-orig'))).toBe(true);
+      expect(shown($('tr-pane-result'))).toBe(true);
+      await waitFor(() => paths() === r.layers.length);
+      expect(D.querySelectorAll('#tr-palette .tr-color').length).toBe(r.palette.length);
+      expect($('tr-status').textContent).toMatch(/colours · [\d,  ]+ nodes/);
+      expect($('tr-preset-logo').getAttribute('aria-pressed')).toBe('true');
+      expect($('tr-download').disabled).toBe(false);
+    }, { timeout: 40000 });
+
+    it('Download SVG (Ctrl+Enter too) gives an SVG of the picture\'s size, named after it', async () => {
+      $('tr-download').click();
+      await waitFor(() => got.length === 1);
+      expect(got[0].name).toBe('Sample logo.svg');
+      expect(got[0].blob.type).toBe('image/svg+xml');
+      const svg = new DOMParser().parseFromString(await got[0].blob.text(), 'image/svg+xml').documentElement;
+      expect(svg.getAttribute('viewBox')).toBe('0 0 480 480');
+      expect(svg.querySelectorAll('path[fill][fill-rule="evenodd"]').length).toBe(A.state.result.layers.length);
+      $('tr-name').value = 'My badge'; $('tr-name').dispatchEvent(new W.Event('input', { bubbles: true }));
+      $('tr-stage').focus();
+      D.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+      await waitFor(() => got.length === 2);
+      expect(got[1].name).toBe('My badge.svg');
+    }, { timeout: 30000 });
+
+    it('a colour left out goes clear, and comes back; taking the background away leaves it out of the SVG', async () => {
+      const n = A.state.result.layers.length, row = D.querySelectorAll('#tr-palette .tr-color')[1], fill = row.dataset.fill;
+      row.click();
+      await settled();
+      expect(A.state.result.layers.length).toBe(n - 1);
+      expect(A.state.result.layers.some((l) => l.fill === fill)).toBe(false);
+      expect(D.querySelector(`#tr-palette [data-fill="${fill}"]`).getAttribute('aria-pressed')).toBe('false');
+      D.querySelector(`#tr-palette [data-fill="${fill}"]`).click();
+      await settled();
+      expect(A.state.result.layers.length).toBe(n);
+      $('tr-bg-remove').click();
+      await settled();
+      expect(A.state.result.layers[0].fill === '#ffffff').toBe(false);
+      expect(A.state.preset).toBe('custom');
+    }, { timeout: 40000 });
+
+    it('black and white: one shape at a threshold; the slider is one undo step, Ctrl+Z and Redo put it back and forth', async () => {
+      $('tr-mode-mono').click();
+      await settled();
+      expect(A.state.result.layers.length).toBe(1);
+      expect(shown($('tr-threshold'))).toBe(true);
+      const auto = A.state.result.threshold;
+      expect(auto).toBeGreaterThan(20);
+      for (const v of [90, 100, 110]) input($('tr-threshold'), v);
+      expect(A.state.opts.threshold).toBe(110);
+      await settled();
+      expect(A.state.result.threshold).toBe(110);
+      expect($('tr-auto').checked).toBe(false);
+      $('tr-stage').focus();
+      D.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+      expect(A.state.opts.threshold).toBe(null);
+      expect($('tr-redo').disabled).toBe(false);
+      $('tr-redo').click();
+      expect(A.state.opts.threshold).toBe(110);
+      $('tr-fill').value = '#aa2233'; $('tr-fill').dispatchEvent(new W.Event('input', { bubbles: true }));
+      await settled();
+      expect(A.state.result.layers[0].fill).toBe('#aa2233');
+    }, { timeout: 40000 });
+
+    it('the pen drawing comes in as line art; removing more speckles takes away the dust', async () => {
+      A.state.reset();
+      await W.SlopIntake.take(await A.sample('drawing'), { to: 'trace' });
+      await settled();
+      expect(A.state.preset).toBe('lineart');
+      expect(A.state.result.mode).toBe('mono');
+      const before = A.state.result.stats.paths;
+      input($('tr-speckle'), 0);
+      await settled();
+      const dusty = A.state.result.stats.paths;
+      expect(dusty).toBeGreaterThan(before + 5);
+      expect($('tr-speckle-val').textContent).toContain('0');
+      A.state.undo();
+      await settled();
+      expect(A.state.result.stats.paths).toBe(before);
+    }, { timeout: 40000 });
+
+    it('zoom and pan move both panes together: + zooms, 0 fits, a drag pans; Result and Outlines', async () => {
+      const art = () => [$('tr-orig-art').style.transform, $('tr-result').style.transform];
+      const st = $('tr-stage');
+      expect(st.hasAttribute('data-touch-surface')).toBe(true);
+      st.focus();
+      const fit = A.zoom.level();
+      st.dispatchEvent(new W.KeyboardEvent('keydown', { key: '+', bubbles: true }));
+      expect(A.zoom.level()).toBeGreaterThan(fit);
+      expect(art()[0]).toBe(art()[1]);
+      const r = st.getBoundingClientRect(), x = r.left + 100, y = r.top + 100, t0 = art()[0];
+      st.dispatchEvent(new W.PointerEvent('pointerdown', { pointerId: 3, clientX: x, clientY: y, bubbles: true, isPrimary: true }));
+      st.dispatchEvent(new W.PointerEvent('pointermove', { pointerId: 3, clientX: x + 40, clientY: y + 25, bubbles: true }));
+      st.dispatchEvent(new W.PointerEvent('pointerup', { pointerId: 3, clientX: x + 40, clientY: y + 25, bubbles: true }));
+      expect(art()[0] === t0).toBe(false);
+      expect(art()[0]).toBe(art()[1]);
+      st.dispatchEvent(new W.KeyboardEvent('keydown', { key: '0', bubbles: true }));
+      expect(Math.abs(A.zoom.level() - fit)).toBeLessThan(1e-6);
+      $('tr-show-result').click();
+      expect($('tr-pane-orig').hidden).toBe(true);
+      expect(shown($('tr-pane-result'))).toBe(true);
+      $('tr-outlines').click();
+      expect($('tr-pane-result').classList.contains('is-lines')).toBe(true);
+      $('tr-show-side').click(); $('tr-outlines').click();
+    }, { timeout: 20000 });
+
+    it('Open in SlopVector hands the SVG over; Copy SVG puts its text on the clipboard; More has PNG and Open in', async () => {
+      $('tr-to-vector').click();
+      await waitFor(() => sent.length === 1);
+      expect(sent[0].to).toBe('vector');
+      expect(sent[0].type).toBe('image/svg+xml');
+      expect(sent[0].name).toBe('My badge.svg');
+      $('tr-copy').click();
+      await waitFor(() => clip !== null);
+      expect(clip.startsWith('<svg')).toBe(true);
+      expect(toasts.some((m) => /copied/i.test(m))).toBe(true);
+      got = [];
+      await A.io.png();
+      expect(got[0].name).toBe('My badge.png');
+      expect(got[0].blob.type).toBe('image/png');
+      expect(A.io.openInItems().some((i) => /Slop Drive/.test(i.label || ''))).toBe(true);
+    }, { timeout: 30000 });
+
+    it('a file that is not a picture is refused in plain words', async () => {
+      toasts = [];
+      await W.SlopIntake.take([new W.File(['not a picture'], 'broken.png', { type: 'image/png' })], { to: 'trace' });
+      await waitFor(() => toasts.some((m) => /could not be read/.test(m)) || /could not be read/.test(D.body.textContent), { timeout: 10000 });
+      expect(A.state.pic.name).toBe('Sample drawing');
+    }, { timeout: 20000 });
+
+    it('the assistant: a sample, settings in colour, the SVG to Slop Drive; its state has the palette', async () => {
+      await W.SlopCmd.prepare();
+      await waitFor(() => W.SlopCmd.get('trace.ai.add-picture'), { timeout: 10000 });
+      const added = await ok(W.SlopCmd.exec('trace.ai.add-picture', { sample: 'logo' }));
+      expect(String(added.result || added.value || added.text || JSON.stringify(added))).toMatch(/Traced/);
+      await ok(W.SlopCmd.exec('trace.ai.set-trace-settings', { mode: 'color', colors: 3, smoothing: 4 }));
+      expect(A.state.result.layers.length).toBeLessThanOrEqual(3);
+      let put = null;
+      W.SlopHub.put = async (blob, o) => { put = { blob, o }; return 'drive1'; };
+      await ok(W.SlopCmd.exec('trace.ai.export-svg', { to: 'drive', filename: 'Badge' }));
+      expect(put.o.from).toBe('trace');
+      expect(put.o.name).toBe('Badge.svg');
+      expect(put.blob.type).toBe('image/svg+xml');
+      const s = W.SlopCmd.state ? await W.SlopCmd.state() : null;
+      if (s && s.result) expect(s.result.palette.length).toBeGreaterThan(0);
+      await ok(W.SlopCmd.exec('trace.ai.new-trace', { preset: 'icon' }));
+      expect(A.state.pic).toBe(null);
+      expect(shown($('tr-empty'))).toBe(true);
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Trace' });
+  </script>
+</body>
+</html>

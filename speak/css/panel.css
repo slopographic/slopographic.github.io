@@ -1,0 +1,20 @@
+/* Slop Speak: the settings inside the right panel (the shared .sf-* controls, shared/frame/frame.css), the download's
+ * progress and the voice model's dialog. Colours are the --sl-* tokens (speak.css names them --sp-*). */
+.sp-group { display: grid; gap: 8px; }
+.sp-group .sf-field select { width: 100%; }
+.sp-group input[type="range"] { width: 100%; accent-color: var(--sp-accent); }
+@media (pointer: coarse) { .sp-group input[type="range"] { height: var(--slop-hit, 44px); } }
+.sp-group output { font: 500 13px ui-monospace, SFMono-Regular, Menlo, monospace; margin-left: 6px; color: var(--sp-dim); }
+.sp-try, .sp-reset { justify-self: start; }
+.sp-check { display: flex; gap: 8px; align-items: center; font-size: 13px; min-height: 32px; }
+.sp-check input { accent-color: var(--sp-accent); width: 16px; height: 16px; }
+.sp-warn { color: var(--sp-warn); }
+.sp-model:empty { display: none; }
+.sp-progress { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--sp-fg) 14%, transparent); overflow: hidden; }
+.sp-bar-fill { height: 100%; width: 0; background: var(--sp-accent); border-radius: 4px; transition: width .2s; }
+@media (prefers-reduced-motion: reduce) { .sp-bar-fill { transition: none; } }
+.sp-dlg { max-width: min(480px, calc(100vw - 32px)); }
+.sp-consent { display: grid; gap: 10px; }
+.sp-consent ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+.sp-fine { font-size: 13px; color: var(--sp-dim); }
+.sp-fine a { color: inherit; }

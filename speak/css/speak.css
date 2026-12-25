@@ -1,0 +1,70 @@
+/* Slop Speak: layout, the text and the reader. Colours come from the --sl-* tokens that shared/theme/theme.js sets for
+ * every theme, light and dark (with fallbacks); the panel's controls are in panel.css. */
+:root {
+  --sp-bg: var(--sl-background, #161616); --sp-panel: var(--sl-surface, #1f1f1f); --sp-line: var(--sl-border, #333);
+  --sp-fg: var(--sl-text, #ececec); --sp-dim: var(--sl-text-muted, color-mix(in srgb, var(--sp-fg) 70%, transparent));
+  --sp-accent: var(--sl-accent, #d4ff3a); --sp-on-accent: var(--sl-on-accent, #10180a); --sp-radius: 8px;
+  --sp-cur: color-mix(in srgb, var(--sp-accent) 26%, transparent); --sp-warn: var(--sl-danger, #e5484d);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--sp-bg); color: var(--sp-fg); font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+p, h2 { margin: 0; }
+/* The header (shared/appbar) with the shared header buttons in the bar's look */
+.sp-bar { position: sticky; top: 0; z-index: 5; background: var(--sp-panel); border-bottom: 1px solid var(--sp-line); padding: 0 16px;
+  --slop-hbtn-h: 36px; --slop-hbtn-radius: 8px; --slop-hbtn-bg: var(--sp-panel); --slop-hbtn-line: var(--sp-line); --slop-hbtn-fs: 13px; }
+.sp-bar .brand { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--sp-accent); text-decoration: none; }
+/* View · Panel (shared/frame/frame.css): the text in the middle, the settings on the right */
+.sp-main { flex: 1 1 auto; min-height: 0; }
+.sp-view { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow: hidden; min-height: 0; }
+.sp-doc { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 260px; border: 1px solid var(--sp-line);
+  border-radius: var(--sp-radius); background: var(--sp-panel); overflow: hidden; }
+.sp-doc.slop-drop-over, .sp-doc.si-over { outline: 2px dashed var(--sp-accent); outline-offset: -4px; }
+.sp-tools { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--sp-line); min-height: 44px; }
+.sp-name { font-weight: 650; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-mode { color: var(--sp-dim); font-size: 13px; margin-right: auto; white-space: nowrap; }
+.sp-mode:empty { margin-right: auto; }
+.sp-tool { height: 30px; padding: 0 10px; font-size: 13px; }
+/* The page: the text box, or the reader in its place, at the size chosen (Normal, Large, Larger) */
+.sp-page { position: relative; flex: 1 1 auto; min-height: 0; display: flex; --sp-fs: 17px; }
+.sp-page[data-size="l"] { --sp-fs: 21px; }
+.sp-page[data-size="xl"] { --sp-fs: 26px; }
+.sp-text, .sp-reader { flex: 1 1 auto; width: 100%; min-height: 0; margin: 0; padding: 18px 22px 28px; border: 0; background: transparent; color: var(--sp-fg);
+  font: 400 var(--sp-fs)/1.7 var(--sl-font-reading, Georgia, 'Iowan Old Style', 'Times New Roman', serif); overflow-y: auto; }
+.sp-text { resize: none; outline: none; }
+.sp-text::placeholder { color: var(--sp-dim); }
+.sp-text:focus-visible, .sp-reader:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--sp-accent) 60%, transparent); }
+.sp-reader { white-space: pre-wrap; overflow-wrap: anywhere; outline: none; cursor: default; max-width: 100%; }
+.sp-s { border-radius: 4px; cursor: pointer; transition: background-color .15s; padding: 1px 0; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.sp-s:hover { background: color-mix(in srgb, var(--sp-fg) 8%, transparent); }
+.sp-s.sp-cur { background: var(--sp-cur); }
+.sp-w { background: var(--sp-accent); color: var(--sp-on-accent); border-radius: 3px; padding: 0 1px; }
+@media (prefers-reduced-motion: reduce) { .sp-s { transition: none; } }
+/* The empty state over the empty text box: what to do, a sample and the formats */
+.sp-empty { position: absolute; inset: 64px 16px auto; display: grid; justify-items: center; gap: 10px; text-align: center; pointer-events: none; color: var(--sp-fg); }
+.sp-empty > * { max-width: 46ch; }
+.sp-empty-icon { width: 54px; height: 54px; fill: none; stroke: var(--sp-accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.sp-empty-title { font-size: 18px; font-weight: 650; }
+.sp-empty-text { color: var(--sp-dim); }
+.sp-empty-acts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; pointer-events: auto; margin-top: 4px; }
+.sp-page:has(.sp-text:focus) .sp-empty { opacity: .55; }
+.sp-stats { color: var(--sp-dim); font-size: 13px; min-height: 18px; font-variant-numeric: tabular-nums; }
+/* The audio file once it is made */
+.sp-result { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--sp-line); border-radius: var(--sp-radius); background: var(--sp-panel); }
+.sp-result h2 { font-size: 15px; font-weight: 650; }
+.sp-audio { width: 100%; height: 40px; }
+.sp-result-meta { color: var(--sp-dim); font-size: 13px; overflow-wrap: anywhere; }
+.sp-panel-open { display: none; }
+@media (max-width: 560px) {
+  .sp-bar { --slop-hbtn-h: 32px; }
+  .sp-text, .sp-reader { padding: 14px 16px 24px; }
+  .sp-page { --sp-fs: 17px; }
+  .sp-empty { inset: 40px 12px auto; }
+}
+@media (max-width: 860px) {
+  .sp-view { padding: 12px 16px calc(var(--sf-foot-h, 0px) + 16px); overflow-y: auto; }
+  .sp-doc { min-height: 58vh; flex: 0 0 auto; }
+  .sp-panel-open { display: inline-flex; align-self: flex-start; }
+  .sf-phone .sp-panel { max-height: 72vh; }
+}

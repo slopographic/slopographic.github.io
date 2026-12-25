@@ -1,0 +1,53 @@
+/* Slop Audio: the page, the header, the View · Panel layout (shared/frame/frame.css), the empty state and the line of news.
+   Every colour is a --sl-* token of shared/theme/theme.js (fallbacks for a page without it), light and dark.
+   The wave and its tools: wave.css. The panel's controls: panel.css. */
+:root {
+  --au-bg: var(--sl-background, #161616); --au-panel: var(--sl-surface, #1f1f1f); --au-line: var(--sl-border, #333);
+  --au-fg: var(--sl-text, #ececec); --au-dim: var(--sl-muted, color-mix(in srgb, var(--au-fg) 72%, var(--au-bg)));
+  --au-accent: var(--sl-accent, #d4ff3a); --au-on-accent: var(--sl-on-accent, #10180a); --au-radius: 10px;
+  --au-warn: var(--sl-danger, color-mix(in srgb, #e5484d 60%, var(--au-fg)));
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--au-bg); color: var(--au-fg); font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  display: flex; flex-direction: column; overflow: hidden; }
+h2, p { margin: 0; }
+/* The header (shared/appbar) with the shared header buttons in the bar's look */
+.au-bar { position: sticky; top: 0; z-index: 5; background: var(--au-panel); border-bottom: 1px solid var(--au-line); padding: 0 16px;
+  --slop-hbtn-h: 36px; --slop-hbtn-radius: 8px; --slop-hbtn-bg: var(--au-panel); --slop-hbtn-line: var(--au-line); --slop-hbtn-fs: 13px; }
+.au-bar .brand { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--au-accent); text-decoration: none; }
+.au-main { flex: 1 1 auto; min-height: 0; }
+.au-view { display: flex; flex-direction: column; gap: 12px; padding: 16px; overflow-y: auto; }
+.au-view > * { width: 100%; max-width: 1400px; margin-inline: auto; }
+
+/* Before a file: what it does, Open, the samples */
+.au-empty { display: grid; justify-items: center; align-content: center; gap: 12px; text-align: center; min-height: min(70vh, 520px);
+  padding: 28px 20px; border: 1.5px dashed var(--au-line); border-radius: var(--au-radius); background: var(--au-panel); }
+.au-empty-icon { width: 64px; height: 64px; fill: none; stroke: var(--au-accent); stroke-width: 3; stroke-linecap: round; }
+.au-empty-title { font-size: 20px; font-weight: 750; letter-spacing: -.01em; }
+.au-empty-text { max-width: 58ch; color: var(--au-dim); }
+.au-empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.au-empty-acts .sui-btn { height: 40px; padding: 0 16px; font-size: 14px; }
+.au-empty-hint { font-size: 12.5px; color: var(--au-dim); }
+body.si-dragging .au-empty { border-color: var(--au-accent); }
+
+/* The line of news under the wave: what is being done, how far, Cancel */
+.au-status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+  background: color-mix(in srgb, var(--au-accent) 10%, var(--au-panel)); border: 1px solid var(--au-line); }
+.au-status progress { flex: 1 1 140px; height: 6px; accent-color: var(--au-accent); }
+.au-status .sui-btn { height: 30px; }
+.au-panel-open { display: none; }
+
+@media (max-width: 560px) {
+  .au-bar { --slop-hbtn-h: 32px; padding: 0 10px; }
+  .au-view { padding: 12px; }
+  .au-empty { min-height: 0; padding: 22px 14px; }
+  .au-empty-acts .sui-btn { flex: 1 1 100%; }
+}
+@media (max-width: 860px) {
+  .au-view { padding-bottom: calc(var(--sf-foot-h, 0px) + 16px); }
+  .au-has-doc .au-panel-open { display: inline-flex; align-self: flex-start; width: auto; margin-inline: 0; }
+  .sf-phone .au-panel { max-height: 78vh; }
+}
+@media (pointer: coarse) { .au-empty-acts .sui-btn { height: var(--slop-hit, 44px); } }

@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Inventory saved place</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: inventory/js/ui/app.js, shared/biz/router.js, inventory/js/ui/view-state.js
+  const { describe, it, expect, waitFor, sleep, run } = SlopTest;
+  const f = document.getElementById('app');
+  /** Load a page in the iframe; for Slop Inventory, wait until the store has opened (the boot cover is hidden). */
+  async function open(src) {
+    const to = new URL(src, location.href), want = to.pathname, app = src.includes('inventory');
+    // the page it leaves is marked, so a reload of the same page is not taken for the new one (only a jump to a #hash of
+    // the page that is open keeps its document)
+    const at = f.contentWindow.location.href, reload = !(to.hash && at.split('#')[0] === to.href.split('#')[0]);
+    if (reload) f.contentWindow.__left = true;
+    f.src = src;
+    await waitFor(() => f.contentWindow && !(reload && f.contentWindow.__left) && f.contentWindow.location.pathname === want && f.contentWindow.document.readyState === 'complete' && (!app || (f.contentWindow.SlopInv && f.contentWindow.SlopInv.state && f.contentWindow.document.getElementById('boot').hidden)), { timeout: 30000 });
+    return f.contentWindow;
+  }
+
+  describe('Slop Inventory saved place', () => {
+    it('comes back to the same view and product search after leaving for Slop Drive', async () => {
+      await new Promise((res) => { const q = indexedDB.deleteDatabase('slop-session'); q.onsuccess = q.onerror = q.onblocked = () => res(); });
+      let W = await open('../../inventory/index.html');
+      // boot has restored its place and shown the first view (autosave starts only then). Not state.view: it is 'products'
+      // from the start, and the boot cover hides before the saved place is read, so a slow IndexedDB lost the change below.
+      await waitFor(() => W.SlopInv.app && W.SlopInv.app.booted, { timeout: 10000 });
+      W.SlopInv.app.show('reports');
+      const search = W.document.getElementById('pSearch');
+      search.value = 'widget';
+      search.dispatchEvent(new W.Event('input', { bubbles: true }));
+      await sleep(600);
+      await open('../drive/frame.html');
+      await sleep(60);
+      W = await open('../../inventory/index.html');
+      await waitFor(() => W.SlopInv.state.view === 'reports', { timeout: 10000 }); // the boot cover can hide before the saved view is shown
+      expect(W.SlopInv.state.view).toBe('reports');
+      expect(W.document.getElementById('pSearch').value).toBe('widget');
+    }, { timeout: 90000 });
+
+    it('an open count comes back after the page is left, and is forgotten once cancelled', async () => {
+      // Covers: inventory/js/core/count.js, inventory/js/ui/products.js
+      let W = await open('../../inventory/index.html');
+      await waitFor(() => W.SlopInv.app && W.SlopInv.app.booted, { timeout: 10000 });
+      expect(W.SlopInv.count.start('back').ok).toBe(true);
+      W.SlopInv.count.set('p-counted', 7);
+      W.SlopInv.count.add('p-scanned');
+      await sleep(300);
+      await open('../drive/frame.html');
+      W = await open('../../inventory/index.html#count');
+      await waitFor(() => W.SlopInv.count.isOpen(), { timeout: 10000 });
+      expect(W.SlopInv.count.snapshot().location).toBe('back');
+      expect(W.SlopInv.count.snapshot().lines).toEqual([{ productId: 'p-counted', counted: 7 }, { productId: 'p-scanned', counted: 1 }]);
+      await waitFor(() => !W.document.getElementById('cOpen').hidden, { timeout: 10000 });
+      // Reorder from a product row opens Slop Purchases in a new tab while the count is open
+      let opened = null;
+      W.open = (url, target) => { opened = [url, target]; };
+      await W.SlopData.store.put('products', { sku: `RO-${Date.now()}`, name: 'Reorder me', price: 100, taxRate: 0 });
+      W.SlopInv.app.show('products');
+      await waitFor(() => W.document.querySelector('#pRows .sl-row'), { timeout: 10000 });
+      const row = W.document.querySelector('#pRows .sl-row');
+      const r = row.getBoundingClientRect();
+      row.dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4, button: 2 }));
+      const item = () => [...W.document.querySelectorAll('.sui-menu .sui-row')].find((x) => x.textContent.includes('Reorder'));
+      await waitFor(item);
+      item().click();
+      expect(opened).toEqual([`../purchases/#reorder/${row.dataset.key}`, '_blank']);
+      W.SlopInv.count.cancel();
+      await sleep(300);
+      W = await open('../../inventory/index.html#count');
+      await waitFor(() => W.SlopInv.app && W.SlopInv.app.booted, { timeout: 10000 });
+      await sleep(300);
+      expect(W.SlopInv.count.isOpen()).toBe(false);
+    }, { timeout: 90000 });
+  });
+  run({ name: 'Slop Inventory · saved place' });
+  </script>
+</body>
+</html>

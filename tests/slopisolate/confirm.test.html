@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SlopIsolate: asking before Remove and Clear saved work</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- Remove (the selection's menu) and Clear saved work (the toolbar) ask in the page's own dialog (SlopUI), styled as
+       danger, never the browser's confirm box; Cancel keeps everything. No model runs: the queue is stubbed.
+       Covers: slopisolate/js/ui/bulk-act.js, slopisolate/js/ui/view-state.js -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script>try { localStorage.setItem('slop-firstrun:slopisolate', '1'); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, sleep, run } = SlopTest;
+  const f = document.getElementById('app');
+  let W, CO, D;
+  async function open() {
+    f.src = 'about:blank';
+    await waitFor(() => f.contentWindow && f.contentWindow.location.href === 'about:blank', { timeout: 5000 });
+    f.src = '../../slopisolate/index.html?t=' + Date.now();
+    await waitFor(() => f.contentWindow && f.contentWindow.CO && f.contentWindow.CO.bulk && f.contentWindow.CO.viewState && f.contentWindow.document.getElementById('btnClearSaved'), { timeout: 30000 });
+    W = f.contentWindow; CO = W.CO; D = W.document;
+    // the browser's own box must never be used
+    W.confirm = () => { throw new Error('window.confirm was called'); };
+  }
+  const dlg = () => D.querySelector('.sui-back:not(.sui-out) .sui-dlg');
+  const button = (label) => [...dlg().querySelectorAll('.sui-foot button')].find((b) => b.textContent === label);
+
+  describe('SlopIsolate asks in its own dialog', () => {
+    it('Remove: Cancel keeps the pictures; Remove (danger) removes them', async () => {
+      await open();
+      const items = [{ id: 'a', name: 'a.png', kind: 'image' }, { id: 'b', name: 'b.png', kind: 'image' }], removed = [];
+      CO.bulk.items = () => items;
+      CO.process.remove = (it) => { removed.push(it.id); };
+      let p = CO.bulk.act('remove');
+      await waitFor(() => dlg(), { timeout: 3000 });
+      expect(dlg().querySelector('.sui-title').textContent).toBe('Remove 2 pictures from the queue?');
+      button('Cancel').click();
+      await p;
+      expect(removed).toEqual([]);
+      await waitFor(() => !D.querySelector('.sui-back:not(.sui-out)'), { timeout: 3000 });
+      p = CO.bulk.act('remove');
+      await waitFor(() => dlg() && button('Remove'), { timeout: 3000 });
+      expect(button('Remove').classList.contains('sui-danger')).toBe(true);
+      button('Remove').click();
+      await p;
+      await waitFor(() => removed.length === 2, { timeout: 5000 });
+      expect(removed).toEqual(['a', 'b']);
+    }, { timeout: 60000 });
+
+    it('Clear saved work: Cancel keeps it; confirming clears it', async () => {
+      await open();
+      let cleared = 0;
+      CO.viewState.clear = () => { cleared++; };
+      D.getElementById('btnClearSaved').click();
+      await waitFor(() => dlg(), { timeout: 3000 });
+      button('Cancel').click();
+      await sleep(100);
+      expect(cleared).toBe(0);
+      await waitFor(() => !D.querySelector('.sui-back:not(.sui-out)'), { timeout: 3000 });
+      D.getElementById('btnClearSaved').click();
+      await waitFor(() => dlg() && button('Clear saved work'), { timeout: 3000 });
+      button('Clear saved work').click();
+      await waitFor(() => cleared === 1, { timeout: 3000 });
+    }, { timeout: 60000 });
+  });
+  run({ name: 'SlopIsolate confirm dialogs' });
+  </script>
+</body>
+</html>

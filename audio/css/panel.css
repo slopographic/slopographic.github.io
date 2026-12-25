@@ -1,0 +1,34 @@
+/* Slop Audio: the controls inside the right panel (js/panel.js, js/fx-panel.js) on top of the shared .sf-* ones
+   (shared/frame/frame.css): the selection's times, the effect's settings and curve, the files joined, Save as. */
+.au-group { display: grid; gap: 10px; }
+.au-panel input:not([type="range"]):not([type="checkbox"]), .au-panel select { font: inherit; }
+.au-times { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.au-times input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 12.5px !important; padding-inline: 7px !important; }
+.au-panel input[aria-invalid="true"] { border-color: var(--au-warn) !important; }
+.au-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.au-row .sui-btn { flex: 1 1 auto; height: 34px; white-space: normal; line-height: 1.2; }
+.au-ring { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.au-ring .sui-btn { height: 34px; }
+.au-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.au-check { display: flex; gap: 8px; align-items: center; font-size: 13px; min-height: 30px; }
+.au-check input { accent-color: var(--au-accent); width: 16px; height: 16px; margin: 0; }
+.au-fx { display: grid; gap: 10px; }
+.sf-lab output { font: 500 12px ui-monospace, SFMono-Regular, Menlo, monospace; margin-inline-start: 4px; color: var(--au-dim); }
+.au-eq-curve { display: block; width: 100%; height: 72px; border: 1px solid var(--au-line); border-radius: 8px; background: var(--au-bg); }
+.au-format .sui-btn { font-weight: 650; }
+.au-warn { color: var(--au-warn); font-weight: 600; }
+/* The files joined: a row each, Select by its name, ↑ ↓ × */
+.au-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.au-parts li { display: flex; align-items: center; gap: 4px; }
+.au-part-pick { flex: 1 1 auto; min-width: 0; display: grid; text-align: start; gap: 1px; padding: 6px 8px; border-radius: 8px; font: inherit;
+  border: 1px solid var(--au-line); background: var(--au-bg); color: var(--au-fg); cursor: pointer; }
+.au-part-pick:hover { border-color: var(--au-accent); }
+.au-part-pick:focus-visible, .au-part-btn:focus-visible { outline: 2px solid var(--au-accent); outline-offset: 1px; }
+.au-part-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.au-part-meta { font-size: 11.5px; color: var(--au-dim); font-variant-numeric: tabular-nums; }
+.au-part-btn { flex: none; width: 30px; height: 30px; padding: 0; }
+@media (pointer: coarse) {
+  .au-part-btn { width: var(--slop-hit, 44px); height: var(--slop-hit, 44px); }
+  .au-row .sui-btn, .au-ring .sui-btn { height: var(--slop-hit, 44px); }
+  .au-panel input:not([type="range"]):not([type="checkbox"]), .au-panel select { min-height: var(--slop-hit, 44px); }
+}

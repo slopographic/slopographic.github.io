@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Wheel: the list, a fair spin, the winner, teams, coin, dice, numbers, the link, keys and 390 px</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; height: 844px; }</style></head>
+<body>
+<script src="../harness.js"></script>
+<script>
+// Covers: wheel/index.html, wheel/css/wheel.css, wheel/css/tools.css, wheel/i18n/index.js, wheel/i18n/en/app.js, wheel/i18n/en/panel.js
+// Covers: wheel/js/state.js, wheel/js/history.js, wheel/js/draw.js, wheel/js/wheel-ui.js, wheel/js/winner.js, wheel/js/tools.js, wheel/js/teams.js
+// Covers: wheel/js/panel-parts.js, wheel/js/panel.js, wheel/js/io.js, wheel/js/main.js, wheel/js/commands.js, wheel/js/ai-commands.js
+// Covers: wheel/js/core/entries.js, wheel/js/core/random.js, wheel/js/core/spin.js, wheel/js/core/palette.js
+const { describe, it, expect, waitFor } = SlopTest;
+let F, W, D;
+const $ = (id) => D.getElementById(id);
+async function open(width = 1280, query = '', keep = false) {
+  document.querySelectorAll('iframe').forEach((f) => f.remove());
+  if (!keep) { localStorage.removeItem('slop-wheel'); localStorage.removeItem('slop-wheel.history'); }
+  F = document.createElement('iframe');
+  F.style.width = width + 'px';
+  F.src = '../../wheel/index.html' + query;
+  document.body.append(F);
+  await waitFor(() => { try { const d = F.contentDocument; return d.body.classList.contains('ready') && F.contentWindow.WH.main && d.getElementById('wh-run') && d.querySelector('header .sh-switch'); } catch (e) { return false; } }, { timeout: 30000 });
+  W = F.contentWindow; D = F.contentDocument;
+  W.WH.setRng(W.SlopWheel.random.create(W.SlopWheel.random.seeded(42)));
+}
+const S = () => W.WH.state.get();
+const typeList = async (text) => { const ta = $('wh-entries'); ta.focus(); ta.value = text; ta.dispatchEvent(new W.Event('input', { bubbles: true })); ta.blur(); await waitFor(() => S().text === text); };
+const key = (el, k, o = {}) => el.dispatchEvent(new W.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, o)));
+const dlg = () => D.querySelector('.sui-dlg.wh-win');
+const closeDlg = async () => { const d = dlg(); if (d) { d.querySelector('.sui-x').click(); await waitFor(() => !dlg()); } };
+
+describe('Slop Wheel: the page and the empty state', () => {
+  it('1280: the header has Open… only; the panel is on the right with Spin the wheel at its foot; an empty wheel offers examples', async () => {
+    await open(1280);
+    expect([...D.querySelectorAll('#wh-bar .sab-btn')].map((b) => b.textContent.trim()).filter(Boolean)).toEqual(['Open…']);
+    const view = $('wh-view').getBoundingClientRect(), panel = $('wh-panel').getBoundingClientRect();
+    expect(panel.left).toBeGreaterThanOrEqual(view.right - 1);
+    const run = $('wh-run');
+    expect(run.closest('#wh-panel')).toBeTruthy();
+    expect(run.classList.contains('sui-primary')).toBe(true);
+    expect(run.textContent).toBe('Spin the wheel');
+    expect(run.disabled).toBe(true);
+    expect($('wh-empty').hidden).toBe(false);
+    expect($('wh-wheel').hasAttribute('data-touch-surface')).toBe(true);
+    expect($('wh-wheel').getAttribute('aria-disabled')).toBe('true');
+    expect([...D.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['Wheel', 'Teams', 'Coin', 'Dice', 'Number']);
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(1280);
+  }, { timeout: 40000 });
+  it('an example fills the list and the title; the count, a weight and a line left out are said in plain words', async () => {
+    D.querySelector('#wh-empty [data-example="names"]').click();
+    await waitFor(() => $('wh-empty').hidden);
+    expect(W.WH.state.parsed().entries.length).toBe(8);
+    expect(S().title).toBe('Who goes first?');
+    expect($('wh-title-out').textContent).toBe('Who goes first?');
+    expect($('wh-run').disabled).toBe(false);
+    await typeList('Anna\nBen *3\n\nChloe *0\n*2');
+    expect($('wh-count').textContent).toBe('2 entries · 1 left out (*0) · line 5 has a weight but no name');
+    expect($('wh-count').classList.contains('is-warn')).toBe(true);
+    expect($('wh-wheel').getAttribute('aria-label')).toBe('Spin the wheel of 2 entries');
+  });
+});
+
+describe('Slop Wheel: spinning', () => {
+  it('Space on the wheel spins it; it stops with the winner under the pointer, the pop says who, the history keeps it', async () => {
+    await typeList('Anna\nBen\nChloe\nDan');
+    W.WH.state.set({ seconds: 1, sound: false });
+    const wheel = $('wh-wheel');
+    wheel.focus();
+    key(wheel, ' ');
+    expect(W.WH.wheel.spinning()).toBe(true);
+    expect($('wh-run').disabled).toBe(true);
+    await waitFor(() => dlg(), { timeout: 6000 });
+    const e = W.WH.wheel.last(), SP = W.SlopWheel.spin;
+    expect(SP.at(SP.slices([1, 1, 1, 1]), W.WH.wheel.angle())).toBe(e.index);
+    expect(dlg().querySelector('.wh-win-name').textContent).toBe(e.label);
+    expect($('wh-result').textContent).toBe('The wheel picked ' + e.label);
+    expect([W.WH.history.list()[0].tool, W.WH.history.list()[0].text]).toEqual(['wheel', e.label]);
+    expect(D.querySelectorAll('#wh-hist .wh-hist-row').length).toBe(1);
+    // Remove takes the winner off; Ctrl+Z (outside a text field) puts it back
+    [...dlg().querySelectorAll('.sui-foot .sui-btn')].find((b) => b.textContent.startsWith('Remove')).click();
+    await waitFor(() => !dlg() && W.WH.state.parsed().entries.length === 3);
+    expect(W.WH.state.parsed().entries.map((x) => x.label)).not.toContain(e.label);
+    await waitFor(() => !D.querySelector('.sui-dlg'));
+    key(D.body, 'z', { ctrlKey: true });
+    await waitFor(() => W.WH.state.parsed().entries.length === 4);
+    expect(S().text).toBe('Anna\nBen\nChloe\nDan');
+  }, { timeout: 20000 });
+  it('the draws follow the weights: Ben *3 wins about three times in four', async () => {
+    await typeList('Anna\nBen *3');
+    let ben = 0;
+    for (let i = 0; i < 400; i++) { const e = await W.WH.wheel.spin({ fast: true, quiet: true }); if (e.label === 'Ben') ben++; }
+    expect(ben / 400).toBeGreaterThan(0.68);
+    expect(ben / 400).toBeLessThan(0.82);
+    expect(W.WH.history.list().length).toBe(W.WH.history.MAX);
+  }, { timeout: 30000 });
+  it('Remove the winner after each spin: the pop offers Put it back, which brings the winner back', async () => {
+    await typeList('Anna\nBen\nChloe');
+    W.WH.state.set({ removeWinner: true });
+    await W.WH.wheel.spin({ fast: true });
+    await waitFor(() => dlg());
+    expect(W.WH.state.parsed().entries.length).toBe(2);
+    expect(dlg().querySelector('.wh-win-note').textContent).toBe('Taken off the wheel: 2 entries left.');
+    [...dlg().querySelectorAll('.sui-foot .sui-btn')].find((b) => b.textContent === 'Put it back').click();
+    await waitFor(() => W.WH.state.parsed().entries.length === 3);
+    W.WH.state.set({ removeWinner: false });
+  });
+  it('with reduce motion the wheel does not turn: the result shows at once, the pop does not animate, no confetti', async () => {
+    await closeDlg();
+    await waitFor(() => !D.querySelector('.wh-confetti'), { timeout: 4000 });   // the last pop's confetti has fallen
+    const real = W.matchMedia;
+    W.matchMedia = (q) => (/reduced-motion/.test(q) ? { matches: true, addEventListener() {} } : real.call(W, q));
+    W.WH.state.set({ seconds: 20 });
+    const t0 = performance.now();
+    $('wh-run').click();
+    await waitFor(() => dlg(), { timeout: 3000 });
+    expect(performance.now() - t0).toBeLessThan(2500);
+    expect(dlg().classList.contains('wh-still')).toBe(true);
+    expect(D.querySelector('.wh-confetti')).toBe(null);
+    W.matchMedia = real;
+    await closeDlg();
+    W.WH.state.set({ seconds: 1 });
+  });
+  it('Ctrl+Enter in the list runs the tool; Shuffle, Sort A to Z and Clear change the list and Undo brings it back', async () => {
+    await typeList('b\nC\na');
+    const ta = $('wh-entries'), n = W.WH.history.list().length;
+    ta.focus();
+    key(ta, 'Enter', { ctrlKey: true, code: 'Enter' });
+    await waitFor(() => dlg(), { timeout: 6000 });
+    await closeDlg();
+    $('wh-sort').click();
+    expect(S().text).toBe('a\nb\nC');
+    $('wh-clear').click();
+    expect(S().text).toBe('');
+    await W.WH.undoLast();
+    expect(S().text).toBe('a\nb\nC');
+    expect(W.WH.history.list().length).toBe(Math.min(n + 1, W.WH.history.MAX));
+  }, { timeout: 15000 });
+});
+
+describe('Slop Wheel: teams, coin, dice and numbers', () => {
+  it('Teams: seven names in three teams of 3, 2 and 2, every name once; the tab is in the address', async () => {
+    await typeList('A\nB\nC\nD\nE\nF\nG');
+    D.getElementById('wh-tab-teams').click();
+    expect(W.location.search).toContain('tool=teams');
+    expect($('wh-v-teams').hidden).toBe(false);
+    expect($('wh-run').textContent).toBe('Make teams');
+    const n = $('wh-team-n'); n.value = '3'; n.dispatchEvent(new W.Event('change'));
+    expect($('wh-teams-plan').textContent).toBe('7 names make 3 teams of 2 or 3.');
+    $('wh-run').click();
+    await waitFor(() => D.querySelectorAll('.wh-team').length === 3);
+    const sizes = [...D.querySelectorAll('.wh-team-list')].map((u) => u.children.length).sort();
+    expect(sizes).toEqual([2, 2, 3]);
+    expect([...D.querySelectorAll('.wh-team-list li')].map((li) => li.textContent).sort()).toEqual(['A', 'B', 'C', 'D', 'E', 'F', 'G']);
+    expect($('wh-copy-out').disabled).toBe(false);
+    n.value = '9'; n.dispatchEvent(new W.Event('change'));
+    $('wh-run').click();
+    await waitFor(() => /9 teams but the list has 7 names/.test(D.querySelector('.sui-toast').textContent));
+  });
+  it('Coin: three coins, heads or tails each, the tally and the history', async () => {
+    W.WH.main.go('coin');
+    const c = $('wh-coins-n'); c.value = '3'; c.dispatchEvent(new W.Event('change'));
+    expect($('wh-run').textContent).toBe('Flip 3 coins');
+    $('wh-run').click();
+    await waitFor(() => D.querySelectorAll('#wh-coin-out .wh-coin.is-heads, #wh-coin-out .wh-coin.is-tails').length === 3);
+    expect($('wh-coin-tally').textContent).toMatch(/^This visit: \d heads, \d tails$/);
+    expect(W.WH.history.list()[0].tool).toBe('coin');
+  });
+  it('Dice: 2d6+1 shows two dice with pips and the total, as "2d6+1: a + b + 1 = total" in the history', async () => {
+    W.WH.main.go('dice');
+    W.WH.state.set({ dice: { count: 2, sides: 6, plus: 1 } });
+    $('wh-run').click();
+    await waitFor(() => D.querySelectorAll('#wh-dice-out .wh-die.is-pips').length === 2);
+    const m = /^2d6\+1: (\d) \+ (\d) \+ 1 = (\d+)$/.exec(W.WH.history.list()[0].text);
+    expect(!!m).toBe(true);
+    expect(Number(m[3])).toBe(Number(m[1]) + Number(m[2]) + 1);
+    expect($('wh-dice-total').textContent).toBe('Total ' + m[3]);
+  });
+  it('Number: 1 to 5, five with no repeats and sorted, is 1 2 3 4 5; six is a plain error', async () => {
+    W.WH.main.go('number');
+    W.WH.state.set({ range: { min: 1, max: 5, count: 5, unique: true, sorted: true } });
+    $('wh-run').click();
+    await waitFor(() => D.querySelectorAll('#wh-num-out .wh-num').length === 5);
+    expect([...D.querySelectorAll('#wh-num-out .wh-num')].map((x) => x.textContent)).toEqual(['1', '2', '3', '4', '5']);
+    W.WH.state.set({ range: { count: 6 } });
+    $('wh-run').click();
+    await waitFor(() => /only 5 different whole numbers from 1 to 5/.test(D.querySelector('.sui-toast').textContent));
+  });
+});
+
+describe('Slop Wheel: the shared link, the assistant and a phone', () => {
+  it('Copy link puts the list and title in the address; opening it elsewhere shows that wheel; a change takes the list out', async () => {
+    W.WH.main.go('wheel');
+    await typeList('Pizza\nSushi *2');
+    W.WH.state.set({ title: 'Lunch?' });
+    const url = W.WH.io.link();
+    expect(url).toContain('list=Pizza%0ASushi');
+    await open(1280, new URL(url).search);
+    expect(S().text).toBe('Pizza\nSushi *2');
+    expect(S().title).toBe('Lunch?');
+    expect($('wh-title-out').textContent).toBe('Lunch?');
+    await typeList('Pizza\nSushi *2\nTacos');
+    expect(W.location.search).not.toContain('list=');
+  }, { timeout: 40000 });
+  it('the assistant: a new wheel, a spin with its winner, teams and an exported list', async () => {
+    await W.SlopCmd.prepare();
+    let r = await W.SlopCmd.exec('wheel.ai.new-wheel', { title: 'Raffle', entries: ['Ann', 'Bo *2', 'Cy'] });
+    expect(r.ok).toBe(true);
+    expect(W.WH.state.parsed().entries.map((e) => e.weight)).toEqual([1, 2, 1]);
+    r = await W.SlopCmd.exec('wheel.ai.spin-wheel', { remove_winner: true });
+    expect(['Ann', 'Bo', 'Cy']).toContain(r.value.winner);
+    expect(r.value.left).toBe(2);
+    r = await W.SlopCmd.exec('wheel.ai.make-teams', { teams: 2 });
+    expect(r.value.length).toBe(2);
+    const st = await W.SlopCmd.state();
+    expect(st.title).toBe('Raffle');
+    expect(st.entries.length).toBe(2);
+    r = await W.SlopCmd.exec('wheel.ai.export-list', { to: 'link' });
+    expect(r.value.link).toContain('title=Raffle');
+  }, { timeout: 20000 });
+  it('390: no sideways scrolling; the wheel fits; the closed sheet keeps Spin the wheel at the bottom of the screen', async () => {
+    await open(390, '', true);
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    const wheel = $('wh-wheel').getBoundingClientRect(), run = $('wh-run').getBoundingClientRect();
+    expect(wheel.width).toBeLessThanOrEqual(358);
+    expect(wheel.width).toBeGreaterThan(200);
+    expect(run.bottom).toBeLessThanOrEqual(844);
+    expect(run.top).toBeGreaterThan(500);
+    const ta = $('wh-entries').getBoundingClientRect();
+    expect(ta.height === 0 || ta.top >= 844).toBe(true);   // the list waits in the closed sheet
+  }, { timeout: 40000 });
+  it('in Swedish: the tabs, the main button, the panel and the commands, with no key showing; English comes back live', async () => {
+    localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: 'sv' } } }));
+    try {
+      await open(1280, '', true);
+      expect(D.documentElement.getAttribute('lang')).toBe('sv');
+      expect([...D.querySelectorAll('[role="tab"]')].map((b) => b.textContent)).toEqual(['Hjul', 'Lag', 'Slant', 'Tärning', 'Tal']);
+      expect($('wh-run').textContent).toBe('Snurra hjulet');
+      expect($('wh-sort').textContent).toBe('Sortera A till Ö');
+      expect(W.SlopCmd.list().find((c) => c.id === 'wheel.spin').title).toBe('Snurra hjulet');
+      const words = [D.body.innerText, ...[...D.querySelectorAll('[aria-label], [placeholder], [title]')].map((x) => (x.getAttribute('aria-label') || '') + (x.getAttribute('placeholder') || '') + (x.getAttribute('title') || ''))].join('\n');
+      expect(/(^|\W)(wheel|ui|menu|shell)\.[a-z_]+\.[a-z_]/.test(words)).toBe(false);
+      W.SlopI18n.set('en');
+      await waitFor(() => $('wh-run').textContent === 'Spin the wheel' && D.getElementById('wh-tab-teams').textContent === 'Teams', { timeout: 20000 });
+      expect($('wh-sort').textContent).toBe('Sort A to Z');
+    } finally { localStorage.removeItem('slop-profile'); }
+  }, { timeout: 40000 });
+});
+SlopTest.run({ name: 'Slop Wheel' });
+</script>
+</body>
+</html>

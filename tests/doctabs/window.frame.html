@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SlopDocTabs in one window of an app (frame for two-windows.test.html)</title>
+</head>
+<body>
+  <div id="strip" style="width:640px"></div>
+  <script src="../../shared/doctabs/tabs.js"></script>
+  <script src="../../shared/doctabs/drive.js"></script>
+  <script src="../../shared/doctabs/session.js"></script>
+  <script>
+    // One window of the app 'two': a strip and its session, restored at once. The test drives it through window.W.
+    (async function () {
+      let n = 0;
+      const adapter = {
+        newDoc: () => ({ title: 'Untitled ' + (++n), text: '', edited: false }),
+        serialize: (doc) => ({ title: doc.title, text: doc.text, edited: doc.edited }),
+        restore: (s) => ({ title: s.title, text: s.text, edited: s.edited }),
+        title: (doc) => doc.title,
+        dirty: (doc) => doc.edited,
+        activate() {}, deactivate() {},
+      };
+      const api = SlopDocTabs.mount(document.getElementById('strip'), adapter, { appId: 'two', toast() {}, confirm: () => Promise.resolve(true) });
+      const sess = SlopDocTabs.session('two', api, { notice() {} });
+      const restored = await sess.restore();
+      window.W = {
+        restored, api, sess,
+        titles: () => api.tabs().map((t) => t.title),
+        text: (title) => (api.tabs().find((t) => t.title === title) || { doc: {} }).doc.text,
+        add: (title, text) => { api.openDoc({ title, text, edited: true }); return sess.flush(); },
+        type: (title, text) => { const t = api.tabs().find((x) => x.title === title); t.doc.text = text; api.changed(t.doc); return sess.flush(); },
+      };
+    })();
+  </script>
+</body>
+</html>

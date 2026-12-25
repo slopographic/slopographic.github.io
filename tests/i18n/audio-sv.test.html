@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Audio in Swedish</title>
+  <!-- Covers: audio/i18n/index.js, audio/i18n/en/app.js, audio/i18n/en/panel.js, audio/i18n/sv/app.js, audio/i18n/sv/panel.js, audio/index.html, audio/js/panel.js, audio/js/toolbar.js, audio/js/commands.js, audio/js/main.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, beforeEach, afterEach, expect, waitFor } = SlopTest;
+  const frames = [];
+  function open(lang) {
+    if (lang) localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: lang } } }));
+    const f = document.createElement('iframe');
+    f.src = '../../audio/index.html';
+    document.body.append(f);
+    frames.push(f);
+    return waitFor(() => { try { const W = f.contentWindow; return W.SlopAudio.app && W.document.body.classList.contains('ready') && W.document.getElementById('au-download'); } catch (e) { return false; } }, { timeout: 30000 }).then(() => f);
+  }
+  const KEY = /(^|[\s(“"'«”])(audio|ui|menu|shell|nav)\.[a-z0-9_]+\.?[a-zA-Z0-9_.]*[a-zA-Z0-9_]/;
+  function visible(doc) {
+    const out = [doc.body.innerText];
+    for (const el of doc.querySelectorAll('[title], [aria-label], [placeholder]')) out.push(el.getAttribute('title') || '', el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '');
+    return out.join('\n');
+  }
+  /** One second of a tone, as a WAV made by the app's own encoder. */
+  const tone = (W) => new W.File([W.SlopAudio.wav.encode([Float32Array.from({ length: 44100 }, (_, i) => 0.4 * Math.sin(i / 7))], 44100, 16)], 'ton.wav', { type: 'audio/wav' });
+
+  describe('Slop Audio in Swedish', () => {
+    beforeEach(() => { localStorage.clear(); });
+    afterEach(() => { frames.splice(0).forEach((f) => f.remove()); localStorage.clear(); });
+
+    it('the empty page, the wave\'s tools and the panel are Swedish, with no key showing', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      expect(doc.documentElement.getAttribute('lang')).toBe('sv');
+      expect(doc.getElementById('au-open-empty').textContent).toBe('Öppna ljud…');
+      expect(doc.getElementById('au-sample-voice').textContent).toBe('Prova månlandningen');
+      await W.SlopAudio.app.open([tone(W)], 'new');
+      await waitFor(() => !doc.getElementById('au-editor').hidden);
+      expect(doc.getElementById('au-download').textContent).toBe('Ladda ned MP3');
+      expect(doc.getElementById('au-trim').getAttribute('aria-label')).toBe('Trimma till markeringen');
+      expect(doc.getElementById('au-fx-apply').textContent).toBe('Tillämpa');
+      expect([...doc.querySelectorAll('#au-panel h3')].map((h) => h.textContent)).toContain('Spara som');
+      expect(doc.getElementById('au-selinfo').textContent).toMatch(/^Dra över vågformen/);
+      const titles = W.SlopCmd.list().filter((c) => c.id.startsWith('audio.') && !c.hidden).map((c) => c.title);
+      expect(titles).toContain('Ladda ned ljudet');
+      expect(KEY.test(visible(doc))).toBe(false);
+    }, { timeout: 40000 });
+
+    it('switching to English live switches back', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      W.SlopI18n.set('en');
+      await waitFor(() => doc.getElementById('au-open-empty').textContent === 'Open audio…', { timeout: 20000 });
+      await waitFor(() => doc.getElementById('au-download').textContent === 'Download MP3', { timeout: 20000 });
+      expect([...doc.querySelectorAll('#au-panel h3')].map((h) => h.textContent)).toContain('Save as');
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Audio in Swedish' });
+  </script>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>QR SLOP batch tests</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The Batch tab: Download all (ZIP) with every code as SVG and PNG named after its line, and card buttons a screen
+       reader can tell apart. -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="qr-frame.js"></script>
+  <script type="module">
+  // Covers: qr/js/batch.js, qr/js/app.js, qr/js/save.js, qr/js/commands.js, qr/index.html, qr/i18n/en/app.js, qr/i18n/sv/app.js
+  import { readZip } from '../../shared/office/zip.js';
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const { W, q, qa, open, type, clickTab } = QRT;
+
+  describe('QR SLOP: batch downloads', () => {
+    it('Download all is off until codes are made, then one ZIP has each line as SVG and PNG, named after it and unique', async () => {
+      const w = await open();
+      clickTab('batch');
+      expect(q('#qr-batch-zip').disabled).toBe(true);
+      expect(q('#qr-batch-zip').textContent).toBe('Download all (ZIP)');
+      type(q('#qr-batch-in'), 'Ticket 0001\nTicket 0002\nticket 0001\nhttps://example.com/a');
+      q('#qr-batch-go').click();
+      expect(q('#qr-batch-zip').disabled).toBe(false);
+      const got = [];
+      w.SlopUI.download = (blob, name) => got.push({ blob, name });
+      q('#qr-batch-zip').click();
+      await waitFor(() => got.length === 1, { timeout: 20000 });
+      expect(got[0].name).toBe('qr-batch.zip');
+      const zip = await readZip(new Uint8Array(await got[0].blob.arrayBuffer()));
+      expect([...zip.keys()].sort()).toEqual([
+        'qr-https-example-com-a.png', 'qr-https-example-com-a.svg', 'qr-ticket-0001-2.png', 'qr-ticket-0001-2.svg',
+        'qr-ticket-0001.png', 'qr-ticket-0001.svg', 'qr-ticket-0002.png', 'qr-ticket-0002.svg']);
+      const png = zip.get('qr-ticket-0002.png');
+      expect([...png.slice(1, 4)].map((c) => String.fromCharCode(c)).join('')).toBe('PNG');
+      expect(new TextDecoder().decode(zip.get('qr-ticket-0001.svg'))).toContain('<svg');
+      expect(!!w.SlopCmd.get('qr.batch-zip')).toBe(true);
+    }, { timeout: 30000 });
+
+    it('each card\'s buttons say which code they save, in the page language', async () => {
+      await open();
+      clickTab('batch');
+      type(q('#qr-batch-in'), 'alpha\nbeta');
+      q('#qr-batch-go').click();
+      const btns = qa('#qr-grid .qr-card button');
+      expect(btns.map((b) => b.getAttribute('aria-label'))).toEqual(['Download SVG of code 1: alpha', 'Download PNG of code 1: alpha', 'Download SVG of code 2: beta', 'Download PNG of code 2: beta']);
+      W().SlopI18n.set('sv');
+      try {
+        await waitFor(() => q('#qr-batch-zip').textContent === 'Ladda ned alla (ZIP)', { timeout: 8000 });
+        await waitFor(() => qa('#qr-grid .qr-card button')[1].getAttribute('aria-label') === 'Ladda ned PNG för kod 1: alpha', { timeout: 8000 });
+      } finally { W().SlopI18n.set('en'); }
+      await waitFor(() => q('#qr-batch-zip').textContent === 'Download all (ZIP)', { timeout: 8000 });
+    }, { timeout: 30000 });
+  });
+  run();
+  </script>
+</body>
+</html>

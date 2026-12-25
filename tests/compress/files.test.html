@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Compress: metadata kept or removed, an original that is already smaller, plain errors, the assistant, and a phone</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The real page runs in the iframe; the tests drop files, click and type as a person does, and read its DOM and files. -->
+  <iframe id="app" style="width:1280px;height:860px"></iframe>
+  <script src="../harness.js"></script>
+  <script src="../../shared/backup/zip.js"></script>
+  <script src="helpers.js"></script>
+  <script>
+  // Covers: compress/js/core/meta.js, compress/js/engine/run.js, compress/js/app/ai-commands.js, compress/js/app/output.js, compress/js/app/list.js
+  // Covers: compress/js/app/foot.js, compress/js/app/main.js, tests/compress/helpers.js
+  // Covers: compress/js/engine/worker.js, compress/js/engine/decode.js, compress/js/engine/av1.js, compress/js/engine/codecs.js, compress/js/engine/run.js
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let W, D, S;
+  const $ = (id) => CP.$(id), shown = CP.shown, add = CP.add, settle = CP.settle, byName = CP.byName, pixels = CP.pixels, click = CP.click, picture = CP.picture;
+  const boot = async (width) => { await CP.boot(width); W = CP.W; D = CP.D; S = CP.S; };
+
+  describe('Slop Compress: metadata, the original kept, errors', () => {
+    let exifFile = null;
+    it('keeps the camera and the place, without the place, or nothing, as chosen', async () => {
+      await boot();
+      const CL = W.SlopClean, base = new Uint8Array(await (await picture('cam.jpg', 'image/jpeg', 640, 480)).arrayBuffer());
+      const tiff = Uint8Array.from(atob('SUkqAAgAAAAEAA8BAgAFAAAAdAAAABABAgAIAAAAegAAABIBAwABAAAAAQAAACWIBAABAAAAPgAAAAAAAAAEAAEAAgACAAAATgAAAAIABQADAAAAggAAAAMAAgACAAAAVwAAAAQABQADAAAAmgAAAAAAAABBY21lAABBY21lIFo5ADMAAAABAAAAHgAAAAEAAABQCgAAZAAAAAAAAAABAAAABwAAAAEAAADAEgAAZAAAAA=='), (c) => c.charCodeAt(0));
+      exifFile = new File([S.meta.inject(base, 'jpeg', tiff)], 'cam.jpg', { type: 'image/jpeg' });
+      // what describes the person or the camera (a colour profile the browser's encoder adds is none of that)
+      const cats = (u8) => new Set(CL.inspect(u8).findings.map((x) => x.cat).filter((c) => ['location', 'camera', 'date', 'author', 'serial', 'software', 'copyright', 'description'].includes(c)));
+      expect(cats(new Uint8Array(await exifFile.arrayBuffer())).has('location')).toBe(true);
+      await add([exifFile]);
+      await settle();
+      const one = () => S.items.all()[0];
+      expect(cats(new Uint8Array(await one().out.blob.arrayBuffer())).size).toBe(0);
+      S.app.change({ meta: 'keep' }, 'meta'); await settle();
+      let c = cats(new Uint8Array(await one().out.blob.arrayBuffer()));
+      expect(c.has('location') && c.has('camera')).toBe(true);
+      S.app.change({ meta: 'nogps' }, 'meta'); await settle();
+      c = cats(new Uint8Array(await one().out.blob.arrayBuffer()));
+      expect(c.has('camera')).toBe(true); expect(c.has('location')).toBe(false);
+      expect($('cp-meta').value).toBe('nogps');
+    }, { timeout: 40000 });
+
+    it('an original that is already smaller is kept, and the list says so', async () => {
+      S.app.change({ meta: 'strip', quality: 98 }, 'meta');
+      const small = await picture('tiny.jpg', 'image/jpeg', 400, 300, { q: 0.3 });
+      await add([small]);
+      await settle();
+      const x = byName('tiny.jpg');
+      expect(x.out.kept).toBe(true);
+      expect(x.out.size).toBeLessThanOrEqual(small.size);
+      expect($('cp-rows').textContent).toMatch(/Already small: kept as it was/);
+    }, { timeout: 40000 });
+
+    it('an animated GIF keeps its first frame, as a PNG, and says so', async () => {
+      const gif = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0, 0x80, 0, 0, 0xff, 0, 0, 0, 0, 0xff,
+        0x21, 0xf9, 4, 0, 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0,
+        0x21, 0xf9, 4, 0, 10, 0, 0, 0, 0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x4c, 1, 0, 0x3b]);
+      await add([new File([gif], 'blink.gif', { type: 'image/gif' })]);
+      await settle();
+      const x = byName('blink.gif');
+      expect(x.anim).toBe(true);
+      expect(x.out.fmt).toBe('png');
+      expect(x.out.notes.join(' ')).toMatch(/only its first frame/);
+      const p = await pixels(x.out.blob);
+      expect([p.data[0], p.data[2]]).toEqual([255, 0]);
+      S.app.remove([x.id]);
+    }, { timeout: 20000 });
+
+    it('says in plain words what it cannot take', async () => {
+      const r = await add([new File(['hello'], 'notes.txt', { type: 'text/plain' }), new File(['<svg xmlns="http://www.w3.org/2000/svg"/>'], 'logo.svg', { type: 'image/svg+xml' }),
+        new File([new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])], 'broken.jpg', { type: 'image/jpeg' })]);
+      const why = Object.fromEntries(r.skipped.map((s) => [s.name, s.reason]));
+      expect(why['notes.txt']).toMatch(/not a picture/);
+      expect(why['logo.svg']).toMatch(/vector drawing/);
+      expect(why['broken.jpg']).toMatch(/cannot read this picture/);
+    }, { timeout: 20000 });
+
+    it('the assistant: the commands, the state, compress_all and save_results', async () => {
+      await W.SlopCmd.prepare();
+      const tools = W.SlopCmd.list().filter((c) => c.tool).map((c) => c.tool);
+      for (const t of ['new_batch', 'add_pictures', 'set_compression', 'compress_all', 'save_results']) expect(tools).toContain(t);
+      const run = async (tool, a) => { const c = W.SlopCmd.list().find((x) => x.tool === tool), r = await W.SlopCmd.exec(c.id, a || {}); if (!r.ok) throw new Error(r.error); return r.value; };
+      expect(await run('set_compression', { format: 'png', png: 'lossless' })).toMatch(/Format png/);
+      expect(await run('compress_all')).toMatch(/Compressed 2 pictures/);
+      const st = await W.SlopCmd.state();
+      expect(st.app).toBe('Slop Compress'); expect(st.count).toBe(2);
+      CP.got = [];
+      expect(await run('save_results', { to: 'download' })).toMatch(/downloaded compressed-pictures.zip/);
+      expect(CP.got.length).toBe(1);
+    }, { timeout: 40000 });
+  });
+
+  describe('Slop Compress on a phone (390 px)', () => {
+    it('no sideways scroll; the main button stays in reach; a picture opens over the list', async () => {
+      await boot(390);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      await add([await picture('a.jpg', 'image/jpeg', 1200, 900), await picture('b.png', 'image/png', 600, 400, { flat: true })]);
+      await settle();
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      const go = $('cp-go'), r = go.getBoundingClientRect();
+      expect(shown(go)).toBe(true);
+      expect(r.bottom).toBeLessThanOrEqual(W.innerHeight + 1);
+      expect(go.textContent).toBe('Download all 2 (ZIP)');
+      D.querySelector('.cp-pick').click();
+      await sleep(80);
+      expect(shown($('cp-stage'))).toBe(true);
+      expect(shown($('cp-back'))).toBe(true);
+      $('cp-back').click();
+      await sleep(60);
+      expect(shown($('cp-rows'))).toBe(true);
+    }, { timeout: 40000 });
+  });
+
+  SlopTest.run();
+  </script>
+</body>
+</html>
+

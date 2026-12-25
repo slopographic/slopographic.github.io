@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Calendar: a link with ?event=id (from Reminders) opens that event's editor</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; width: 1280px; height: 800px; }</style></head>
+<body>
+  <!-- Covers: calendar/js/ui/app.js -->
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  let F;
+  const W = () => F.contentWindow, D = () => F.contentDocument;
+  const load = (src) => { if (F) F.remove(); F = document.createElement('iframe'); F.src = src; document.body.append(F); };
+  const booted = () => W() && D().getElementById('cBoot') && D().getElementById('cBoot').hidden;
+
+  describe('Slop Calendar: a link to one event', () => {
+    it('?event=id opens the editor of that event', async () => {
+      load('../../calendar/index.html');
+      await waitFor(booted, { timeout: 30000 });
+      const start = Date.now() + 86400000;
+      const r = await W().SlopData.store.put('events', { title: 'Dentist', allDay: false, start, end: start + 3600000, tz: 'UTC', color: 'blue', kind: 'event' });
+      expect(r.ok).toBe(true);
+      load(`../../calendar/index.html?event=${encodeURIComponent(r.value.id)}`);
+      await waitFor(booted, { timeout: 30000 });
+      const title = await waitFor(() => D().getElementById('evTitle'), { timeout: 8000 });
+      expect(title.value).toBe('Dentist');
+    });
+  });
+
+  run({ name: 'Slop Calendar: a link to one event' });
+  </script>
+</body>
+</html>
