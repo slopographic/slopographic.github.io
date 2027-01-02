@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Reminders · Undo after a dismiss, Restore, edit and delete a custom reminder, focus kept over a redraw</title>
+  <!-- Covers: reminders/js/actions.js, reminders/js/app.js, shared/reminders/engine.js, reminders/index.html, calendar/js/ui/app.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'width:1100px;height:720px;border:0;position:fixed;left:0;top:0;background:#111';
+  frame.src = '../../reminders/index.html';
+  document.body.append(frame);
+  const w = () => frame.contentWindow, d = () => frame.contentDocument;
+  const booted = () => w() && w().SlopRemindersUI && w().SlopRemindersUI.actions && d().getElementById('rBoot') && d().getElementById('rBoot').hidden;
+  const T0 = Date.UTC(2026, 9, 11, 10, 0);
+  const now = T0;
+  const rowFor = (title) => [...d().querySelectorAll('.rm-row')].find((r) => r.querySelector('b') && r.querySelector('b').textContent === title);
+  const undoBtn = () => d().querySelector('.sui-toast.sui-show .sui-toast-act');
+  const menuRow = (label) => [...d().querySelectorAll('.sui-menu .sui-row')].find((b) => b.textContent.trim().startsWith(label));
+  const custom = async (title) => (await w().SlopData.store.list('reminders')).value.find((r) => r.source === 'custom' && r.title === title);
+  const ctx = (node) => { const r = node.getBoundingClientRect(); node.dispatchEvent(new (w().MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 20, clientY: r.top + 10 })); };
+
+  describe('Reminders: dismiss, restore, edit and delete', () => {
+    it('Dismiss hides a reminder, and Undo in the toast brings it back', async () => {
+      await waitFor(booted, { timeout: 20000 });
+      w().SlopReminders.setClock(() => now);
+      w().SlopReminderEngine.setNotifier(() => {});
+      await w().SlopReminderEngine.addCustom('Pay rent', now + 3600000);
+      await waitFor(() => rowFor('Pay rent'), { timeout: 6000 });
+      rowFor('Pay rent').querySelector('.rm-dismiss').click();
+      await waitFor(() => !rowFor('Pay rent'), { timeout: 6000 });
+      expect(d().querySelector('.sui-toast').textContent).toContain('Dismissed Pay rent');
+      undoBtn().click();
+      await waitFor(() => rowFor('Pay rent'), { timeout: 6000 });
+      expect((await custom('Pay rent')).dismissedAt).toBe(undefined);
+    });
+
+    it('a dismissed row under Show dismissed has Restore, not Dismiss or Snooze, and Restore brings it back', async () => {
+      rowFor('Pay rent').querySelector('.rm-dismiss').click();
+      await waitFor(() => !rowFor('Pay rent'), { timeout: 6000 });
+      d().getElementById('rShow').click();
+      await waitFor(() => rowFor('Pay rent') && rowFor('Pay rent').querySelector('.rm-restore'), { timeout: 6000 });
+      expect(rowFor('Pay rent').querySelector('.rm-dismiss')).toBe(null);
+      expect(rowFor('Pay rent').querySelector('.snooze')).toBe(null);
+      rowFor('Pay rent').querySelector('.rm-restore').click();
+      await waitFor(() => rowFor('Pay rent') && rowFor('Pay rent').querySelector('.rm-dismiss'), { timeout: 6000 });
+      d().getElementById('rShow').click();
+    });
+
+    it('the row menu edits a custom reminder', async () => {
+      ctx(rowFor('Pay rent').querySelector('b'));
+      (await waitFor(() => menuRow('Edit'), { timeout: 4000 })).click();
+      const field = await waitFor(() => d().getElementById('reTitle'), { timeout: 4000 });
+      expect(d().querySelectorAll('.sui-dlg').length).toBe(1);
+      field.value = 'Pay the rent';
+      [...field.closest('.sui-dlg').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save').click();
+      await waitFor(() => rowFor('Pay the rent'), { timeout: 6000 });
+      await waitFor(() => !d().querySelector('.sui-dlg'), { timeout: 4000 });
+      expect(await custom('Pay the rent')).toBeTruthy();
+    });
+
+    it('Delete from the ⋯ menu removes it, and Ctrl+Z puts it back', async () => {
+      rowFor('Pay the rent').querySelector('.rm-more').click();
+      (await waitFor(() => menuRow('Delete'), { timeout: 4000 })).click();
+      await waitFor(async () => !(await custom('Pay the rent')), { timeout: 6000 }).catch(() => { throw new Error('still stored: ' + (d().querySelector('.sui-toast') || {}).textContent); });
+      await waitFor(() => !rowFor('Pay the rent'), { timeout: 6000 }).catch(() => { throw new Error('the row stays'); });
+      const info = { size: w().SlopRemindersUI.actions.history.size, open: (d().querySelector('.sui-dlg, .sui-menu') || {}).outerHTML || '', active: d().activeElement && d().activeElement.outerHTML.slice(0, 80) };
+      d().body.dispatchEvent(new (w().KeyboardEvent)('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      try { await waitFor(() => rowFor('Pay the rent'), { timeout: 6000 }); } catch (e) {
+        info.toast = d().querySelector('.sui-toast') && d().querySelector('.sui-toast').textContent;
+        info.stored = !!(await custom('Pay the rent'));
+        throw new Error('not back after Ctrl+Z: ' + JSON.stringify(info));
+      }
+    });
+
+    it('a timer redraw with nothing new keeps the very same Snooze list; a real change keeps the focus on that row', async () => {
+      const sel = rowFor('Pay the rent').querySelector('.snooze');
+      sel.focus();
+      await w().SlopRemindersUI.app.render();
+      expect(rowFor('Pay the rent').querySelector('.snooze')).toBe(sel);
+      expect(d().activeElement).toBe(sel);
+      await w().SlopReminderEngine.addCustom('Another one', now + 7200000);
+      await waitFor(() => rowFor('Another one'), { timeout: 6000 });
+      expect(d().activeElement.classList.contains('snooze')).toBe(true);
+      expect(d().activeElement.closest('.rm-row')).toBe(rowFor('Pay the rent'));
+    });
+
+    it('a task reminder has Open in To-do in its menu', async () => {
+      const T = w().SlopTime;
+      await w().SlopData.store.put('tasks', { title: 'File taxes', due: T.todayIn(T.deviceZone(), now), dueTime: '23:00', tz: T.deviceZone(), list: 'Inbox', done: false, priority: 'none', tags: [], remind: 0 });
+      await waitFor(() => rowFor('File taxes'), { timeout: 6000 });
+      ctx(rowFor('File taxes').querySelector('b'));
+      expect(await waitFor(() => menuRow('Open in To-do'), { timeout: 4000 })).toBeTruthy();
+      d().activeElement.dispatchEvent(new (w().KeyboardEvent)('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+  });
+
+  run({ name: 'Reminders · undo, restore, edit, delete' });
+  </script>
+</body>
+</html>

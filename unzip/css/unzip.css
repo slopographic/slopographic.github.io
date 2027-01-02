@@ -1,0 +1,73 @@
+/* Slop Unzip: the page, the header, the List · View · Panel layout (shared/frame/frame.css) and the tree of files on the
+   left. Colours come only from the --sl-* tokens shared/theme/theme.js sets on every page, light and dark (with fallbacks).
+   The view (previews, the empty page, the busy bar): view.css. */
+:root {
+  --uz-bg: var(--sl-background, #161616); --uz-panel: var(--sl-surface, #1f1f1f); --uz-line: var(--sl-border, #333);
+  --uz-fg: var(--sl-text, #ececec); --uz-dim: color-mix(in srgb, var(--uz-fg) 68%, var(--uz-bg));
+  --uz-accent: var(--sl-accent, #d4ff3a); --uz-on-accent: var(--sl-on-accent, #10180a); --uz-danger: var(--sl-danger, #e5484d);
+  --uz-hover: color-mix(in srgb, var(--uz-fg) 7%, transparent); --uz-pick: color-mix(in srgb, var(--uz-accent) 16%, transparent);
+  --uz-radius: 8px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--uz-bg); color: var(--uz-fg); font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; display: flex; flex-direction: column; overflow: hidden; }
+h2, p { margin: 0; }
+/* The header (shared/appbar): the home link first (brand/brand.js draws the app's icon in it), Open and From Slop Drive,
+   and the shared header buttons in the look of the bar's own buttons (shared/ui/hbtn.css). */
+.uz-bar { position: sticky; top: 0; z-index: 5; background: var(--uz-panel); border-bottom: 1px solid var(--uz-line); padding: 0 16px;
+  --slop-hbtn-h: 36px; --slop-hbtn-radius: 8px; --slop-hbtn-bg: var(--uz-panel); --slop-hbtn-line: var(--uz-line); --slop-hbtn-fs: 13px; }
+.uz-bar .brand { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--uz-accent); text-decoration: none; }
+.uz-main { flex: 1 1 auto; min-height: 0; --sf-list-w: 420px; }
+
+/* The list column: the tabs, the find box, the tree and the count */
+.uz-list { gap: 0; }
+/* the tabs: the shared strip (shared/doctabs/pane-tabs.css) in the app's colours */
+.uz-tabs { flex: none; --line: var(--uz-line); --surface-2: var(--uz-bg); --surface: var(--uz-panel); --accent: var(--uz-accent); }
+.uz-tabs .spt-tabs { padding: 6px 8px 4px; }
+.uz-tabs .spt-name { font-size: 13px; color: var(--uz-fg); }
+.uz-tabs .spt-tab.is-pack .spt-name { font-style: italic; }
+.uz-tabs .spt-x { color: var(--uz-dim); opacity: 1; }
+.uz-tabs .spt-x:hover { color: var(--uz-fg); }
+.uz-tools { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px; flex: none; }
+.uz-all { display: grid; place-items: center; width: 32px; height: 36px; flex: none; cursor: pointer; }
+.uz-all input, .uz-tick { width: 16px; height: 16px; margin: 0; accent-color: var(--uz-accent); cursor: pointer; }
+.uz-find, .uz-sort, .uz-input, .uz-select { font: inherit; color: var(--uz-fg); background: var(--uz-bg); border: 1px solid var(--uz-line); border-radius: var(--uz-radius); min-height: 36px; padding: 6px 10px; }
+.uz-find { flex: 1 1 auto; min-width: 0; }
+.uz-sort { flex: none; max-width: 120px; }
+.uz-input, .uz-select { width: 100%; }
+.uz-find:focus-visible, .uz-sort:focus-visible, .uz-input:focus-visible, .uz-select:focus-visible { outline: 2px solid var(--uz-accent); outline-offset: 1px; }
+.uz-count { flex: none; padding: 6px 12px 10px; font-size: 12.5px; color: var(--uz-dim); border-top: 1px solid var(--uz-line); min-height: 20px; }
+.uz-count:empty { display: none; }
+
+/* The tree: rows drawn only where they are seen (js/tree-view.js); each row is --uz-row tall */
+.uz-tree { --uz-row: 34px; position: relative; flex: 1 1 auto; min-height: 120px; overflow: auto; outline: none; contain: strict; }
+.uz-tree:focus-visible { box-shadow: inset 0 0 0 2px var(--uz-accent); }
+.uz-rows { position: relative; width: 100%; }
+.uz-row { position: absolute; left: 0; right: 0; top: 0; height: var(--uz-row); display: grid; align-items: center; gap: 6px;
+  grid-template-columns: 22px calc(14px + var(--depth, 0) * 16px) 20px minmax(0, 1fr) auto auto; padding-inline: 10px 12px;
+  cursor: default; user-select: none; -webkit-user-select: none; border-radius: 6px; }
+.uz-row:hover { background: var(--uz-hover); }
+.uz-row[aria-selected="true"] { background: var(--uz-pick); }
+.uz-row.is-current { box-shadow: inset 3px 0 0 var(--uz-accent); background: color-mix(in srgb, var(--uz-fg) 10%, transparent); }
+.uz-tree:focus-visible .uz-row.is-current { outline: 1px solid var(--uz-accent); outline-offset: -1px; }
+.uz-tw { color: var(--uz-dim); font-size: 11px; text-align: end; cursor: pointer; }   /* its column grows with the depth: the triangle sits at the indent */
+.uz-icw { display: grid; place-items: center; }
+.uz-ic { width: 18px; height: 18px; color: var(--uz-dim); }
+.uz-ic-folder { color: var(--uz-accent); }
+.uz-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.uz-row.is-dir .uz-name { font-weight: 600; }
+.uz-where { color: var(--uz-dim); font-weight: 400; font-size: 12px; }
+.uz-size, .uz-date { color: var(--uz-dim); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.uz-date { min-width: 6.5em; text-align: end; }
+@container (max-width: 380px) { .uz-date { display: none; } }
+.uz-list { container-type: inline-size; }
+@media (pointer: coarse) {
+  .uz-tree { --uz-row: 44px; }
+  .uz-find, .uz-sort, .uz-input, .uz-select { min-height: 44px; }
+  .uz-all { height: 44px; width: 40px; }
+  .uz-tick { width: 20px; height: 20px; }
+  .uz-tabs .spt-name, .uz-tabs .spt-x { padding-block: 11px; }
+}
+.uz-check { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; cursor: pointer; }
+.uz-check input { accent-color: var(--uz-accent); width: 16px; height: 16px; }

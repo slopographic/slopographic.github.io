@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Image to 3D page: sliders, subject words, panel title</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1200px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The real page in an iframe. The depth model is marked as removed, so nothing is downloaded and brightness is the depth. -->
+  <!-- Covers: img3d/js/app/main.js, img3d/js/render/view.js, img3d/js/app/layout.js, img3d/index.html -->
+  <script>try { localStorage.setItem('slop-firstrun:img3d', '1'); localStorage.setItem('slop-img3d:depth-had', '1'); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor } = SlopTest;
+  const hasGL = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; } })();
+  let W, D, A;
+  function picture() {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 48;
+    const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 64, 48);
+    gr.addColorStop(0, '#202020'); gr.addColorStop(1, '#e0e0e0'); g.fillStyle = gr; g.fillRect(0, 0, 64, 48);
+    return new Promise((res) => c.toBlob(res, 'image/png'));
+  }
+  async function open() {
+    if (W) return;
+    const f = document.createElement('iframe');
+    f.src = '../../img3d/index.html';
+    document.body.append(f);
+    await waitFor(() => f.contentWindow && f.contentWindow.SlopImg3D && f.contentWindow.SlopImg3D.app && f.contentWindow.SlopImg3D.layout, { timeout: 20000 });
+    W = f.contentWindow; D = W.document; A = W.SlopImg3D.app;
+  }
+  const settle = () => waitFor(() => A.idle() && A.state().item, { timeout: 20000 });
+
+  describe('Slop Image to 3D page', () => {
+    it('Depth scale, Smoothing and Point size keep the orbit and zoom and the grids; a new mode frames again', async () => {
+      await open();
+      if (!hasGL) return;
+      await A.openBlob(await picture(), 'ramp.png');
+      await settle();
+      const S = A.state(), orbit = S.viewer.orbit, framed = orbit.radius;
+      orbit.radius = framed * 0.4; orbit.target = [0.1, -0.05, 0.02]; orbit.theta = 1.1;
+      const prep = S.prep;
+      for (const [id, v] of [['scale', '0.6'], ['smooth', '3'], ['size', '1.5']]) {
+        const el = D.getElementById(id);
+        el.value = v; el.dispatchEvent(new W.Event('input', { bubbles: true }));
+        await settle();
+      }
+      expect(orbit.radius).toBe(framed * 0.4);
+      expect(orbit.target).toEqual([0.1, -0.05, 0.02]);
+      expect(orbit.theta).toBe(1.1);
+      expect(A.state().prep).toBe(prep);   // the grids were not made again for a slider
+      expect(Math.max(...A.state().item.positions.filter((x, i) => i % 3 === 2)) > 0.5).toBe(true);   // the new scale shows
+      D.getElementById('invert').checked = true; D.getElementById('invert').dispatchEvent(new W.Event('change'));
+      await settle();
+      expect(A.state().prep === prep).toBe(false);   // invert makes the grids again, the camera still stays
+      expect(orbit.radius).toBe(framed * 0.4);
+      D.getElementById('mode').value = 'points'; D.getElementById('mode').dispatchEvent(new W.Event('change'));
+      await settle();
+      expect(A.state().item.kind).toBe('points');
+      expect(orbit.radius === framed * 0.4).toBe(false);   // another mode: framed again
+    }, { timeout: 60000 });
+
+    it('the subject separation says its steps in words, with the download size, never the phase ids', async () => {
+      await open();
+      W.SlopI18n.set('en');
+      const model = A.phaseText({ phase: 'model', loaded: 1048576 * 5, total: 46535524 });
+      expect(model).toMatch(/downloading the background remover, 5\.0 MB of 44 MB/);
+      expect(A.phaseText({ phase: 'infer' })).toMatch(/finding it in the picture/);
+      expect(A.phaseText({ phase: 'refine' })).toMatch(/refining the edges/);
+      expect(A.phaseText({ phase: 'runtime', loaded: 1, total: 2, cached: false })).toMatch(/starting the background remover/);
+      for (const p of ['model', 'infer', 'refine', 'init']) expect(A.phaseText({ phase: p })).not.toMatch(new RegExp('\\(' + p + '\\)'));
+      expect(D.getElementById('subjectNote').textContent).toMatch(/44 MB/);
+    }, { timeout: 30000 });
+
+    it('the panel title and the subject note follow a language change', async () => {
+      await open();
+      const head = W.SlopImg3D.layout.panel.title;
+      expect(head.textContent).toMatch(/Image to 3D/);
+      W.SlopI18n.set('sv');
+      await waitFor(() => /Bild till 3D/.test(head.textContent), { timeout: 10000 });
+      await waitFor(() => /kvalitetsmodell.*44 MB/.test(D.getElementById('subjectNote').textContent), { timeout: 10000 });
+      expect(A.phaseText({ phase: 'infer' })).toMatch(/letar upp det i bilden/);
+      W.SlopI18n.set('en');
+      await waitFor(() => /Image to 3D/.test(head.textContent), { timeout: 10000 });
+    }, { timeout: 30000 });
+  });
+  SlopTest.run({ name: 'Slop Image to 3D page' });
+  </script>
+</body>
+</html>

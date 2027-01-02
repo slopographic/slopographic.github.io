@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Press · replacing the open document, unsaved work, theme, clipboard</title>
+<style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style></head>
+<body>
+  <iframe id="app" src="../../press/index.html?new"></iframe>
+  <script src="../harness.js"></script>
+  <script src="boot.js"></script>
+  <script>
+  /* Covers: press/js/io/project.js, press/js/io/intake.js, press/js/io/templates2.js, press/js/ui/dialogs.js,
+   * press/js/ui/main.js, press/js/core/store.js, press/js/ui/commands2.js, press/js/edit/clipboard.js
+   * New, Open (the intake) and a template ask before they replace a document with unsaved changes; the tab warns on leaving
+   * (SlopGuard); a failed autosave says so once; View ▸ Theme goes through SlopTheme; a frame copy puts readable text on the
+   * system clipboard and the frames under Press's own type. */
+  const { describe, it, expect, waitFor } = SlopTest;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const dlgs = () => [...W.document.querySelectorAll('.sui-dlg')];
+  const btn = (dlg, label) => [...dlg.querySelectorAll('.sui-btn')].find((b) => b.textContent === label);
+  const closed = () => waitFor(() => !W.document.querySelector('.sui-back'));
+  const dlgsOpen = () => dlgs().filter((d) => !d.closest('.sui-out'));
+  /** A document with one committed edit: unsaved, one undo step. */
+  function dirtyDoc() {
+    const { doc, page } = freshDoc();
+    PR.items.add(doc, page.items, PR.model.item('rect', 20, 20, 50, 50));
+    PR.history.commit('test edit');
+    expect(PR.state.dirty).toBe(true);
+    return doc;
+  }
+  // the newest such dialog (one that is closing may still be in the page)
+  const askDialog = () => waitFor(() => dlgs().reverse().find((d) => /Discard unsaved changes/.test(d.textContent) && !d.closest('.sui-out')));
+
+  describe('replacing the open document', () => {
+    it('New asks first when there are unsaved changes; Cancel keeps the document and its undo', async () => {
+      await bootPress();
+      const doc = dirtyDoc();
+      PR.ui.newDocument();
+      const nd = await waitFor(() => dlgs()[0]);
+      btn(nd, 'Create').click();
+      const ask = await askDialog();
+      btn(ask, 'Cancel').click();
+      await waitFor(() => dlgsOpen().length === 1);
+      expect(PR.state.doc).toBe(doc);
+      expect(PR.history.canUndo()).toBe(true);
+      btn(dlgsOpen()[0], 'Create').click();
+      btn(await askDialog(), 'Discard and open').click();
+      await closed();
+      expect(PR.state.doc).not.toBe(doc);
+      expect(PR.state.dirty).toBe(false);
+    });
+    it('New replaces a saved document without asking', async () => {
+      const { doc } = freshDoc();
+      PR.ui.newDocument();
+      btn(await waitFor(() => dlgs()[0]), 'Create').click();
+      await closed();
+      expect(PR.state.doc).not.toBe(doc);
+    });
+    it('opening a .slpress through the intake asks, and Cancel keeps the open document', async () => {
+      const blob = await PR.io.projectBlob(PR.model.create({ pages: 3 }));
+      const doc = dirtyDoc();
+      const file = new W.File([blob], 'other.slpress', { type: 'application/x-slop-press' });
+      const read = (f) => W.SlopIntake.spec('press').process(f, { mode: 'new' });   // the intake's one reader (io/intake.js)
+      const done = read(file);
+      btn(await askDialog(), 'Cancel').click();
+      expect(await done).toBe(null);
+      await closed();
+      expect(PR.state.doc).toBe(doc);
+      const again = read(file);
+      btn(await askDialog(), 'Discard and open').click();
+      await again;
+      await waitFor(() => PR.state.doc !== doc && PR.state.doc.pages.length === 3);
+    });
+    it('a template asks too', async () => {
+      await closed();
+      const doc = dirtyDoc();
+      PR.ui.templates();
+      const grid = await waitFor(() => W.document.querySelector('.pr-tpl button'));
+      grid.click();
+      btn(await askDialog(), 'Cancel').click();
+      await closed();
+      expect(PR.state.doc).toBe(doc);
+    });
+  });
+
+  describe('unsaved work', () => {
+    it('SlopGuard knows about unsaved changes, and a save clears it', async () => {
+      await waitFor(() => W.SlopGuard);
+      dirtyDoc();
+      expect(W.SlopGuard.hasUnsaved()).toBe(true);
+      PR.state.dirty = false; PR.emit('commit', 'save');
+      expect(W.SlopGuard.hasUnsaved()).toBe(false);
+    });
+    it('a failed autosave shows one warning', async () => {
+      const ST = PR.store, save = ST.autosave;
+      ST.enabled = true; ST.autosave = () => Promise.resolve(false);
+      try {
+        ST.schedule();
+        await waitFor(() => /would not keep an automatic copy/.test(W.document.body.textContent), { timeout: 4000 });
+      } finally { ST.autosave = save; ST.enabled = false; }
+    });
+  });
+
+  describe('theme', () => {
+    it('View ▸ Theme ▸ Light paints the shared theme, so the chrome follows', async () => {
+      const root = W.document.documentElement, before = W.SlopTheme.get();
+      try {
+        PR.actions.run('theme.light');
+        expect(root.getAttribute('data-theme')).toBe('light');
+        expect(root.getAttribute('data-slop-theme')).toBe('light');
+        PR.actions.run('theme.pro');
+        expect(root.getAttribute('data-theme')).toBe('pro');
+        expect(root.getAttribute('data-slop-theme')).toBe('dark');
+      } finally { W.SlopTheme.set(before); }
+    });
+  });
+
+  describe('clipboard', () => {
+    it('copying a text frame gives other apps its text, and Press its frames', async () => {
+      const { doc, page } = freshDoc();
+      const fr = PR.model.item('text', 40, 40, 300, 200);
+      PR.items.add(doc, page.items, fr, { text: 'Hello press' });
+      PR.select([fr.id]);
+      const dt = new W.DataTransfer();
+      W.document.body.dispatchEvent(new W.ClipboardEvent('copy', { bubbles: true, cancelable: true, clipboardData: dt }));
+      expect(dt.getData('text/plain')).toBe('Hello press');
+      expect(JSON.parse(dt.getData('application/x-slop-press')).items.length).toBe(1);
+      W.document.body.dispatchEvent(new W.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+      expect(page.items.filter((x) => x.type === 'text').length).toBe(2);
+      // only the text came back (the Press type was dropped): still the frames, not a new frame of that text
+      const plain = new W.DataTransfer(); plain.setData('text/plain', 'Hello press');
+      W.document.body.dispatchEvent(new W.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: plain }));
+      const stories = page.items.filter((x) => x.type === 'text').map((x) => doc.stories[x.story].text);
+      expect(stories).toEqual(['Hello press', 'Hello press', 'Hello press']);
+      await sleep(0);
+    });
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

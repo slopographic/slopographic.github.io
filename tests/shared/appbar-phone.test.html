@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shared · SlopAppBar on a phone: the ⋯ menu stays inside the window in both reading directions</title>
+  <style>body { margin: 0; } iframe { border: 0; height: 640px; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: shared/appbar/appbar.js, shared/appbar/appbar.css
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const at = (p) => new URL('../../shared/' + p, location.href).href;
+  /** A page this wide with the header and, after it, as many of the site's own buttons as the calendar's page has. */
+  async function page(width, dir, buttons) {
+    for (const f of document.querySelectorAll('iframe')) f.remove();
+    const f = document.createElement('iframe');
+    f.style.width = width + 'px';
+    f.srcdoc = `<!doctype html><html dir="${dir}"><link rel="stylesheet" href="${at('appbar/appbar.css')}"><style>body{margin:0} .row{display:flex} #bar{flex:1;min-width:0} .row button{width:38px;padding:0;flex:none}</style>
+      <div class="row"><div id="bar"></div>${'<button>x</button>'.repeat(buttons)}</div><script src="${at('appbar/appbar.js')}"><\/script></html>`;
+    document.body.append(f);
+    await waitFor(() => f.contentWindow && f.contentWindow.SlopAppBar && f.contentDocument.styleSheets.length === 2);
+    f.contentWindow.SlopAppBar.mount(f.contentDocument.getElementById('bar'), { title: 'Calendar', actions: [{ id: 'open', label: 'Öppna design…', onClick() {} }, { id: 'pdf', label: 'Ladda ner PDF', onClick() {} }],
+      menu: [{ id: 'undo', label: 'Ångra', onClick() {} }, { id: 'ics', label: 'Helgdagar som .ics', onClick() {} }] });
+    f.contentDocument.querySelector('.sab-more-btn').click();
+    return f;
+  }
+  describe('The ⋯ menu', () => {
+    for (const dir of ['ltr', 'rtl']) for (const width of [360, 390, 820]) for (const buttons of [0, 4, 6]) {
+      it(`is inside a ${width} px window, ${dir}, with ${buttons} buttons after it`, async () => {
+        const f = await page(width, dir, buttons), r = f.contentDocument.querySelector('.sab-menu').getBoundingClientRect();
+        expect(r.width).toBeGreaterThan(200);
+        expect(r.left).toBeGreaterThanOrEqual(0);
+        expect(r.right).toBeLessThanOrEqual(width);
+      });
+    }
+    it('moves back in when the window gets narrower while it is open', async () => {
+      const f = await page(820, 'ltr', 6);
+      f.style.width = '360px';
+      const r = () => f.contentDocument.querySelector('.sab-menu').getBoundingClientRect();
+      await waitFor(() => r().left >= 0 && r().right <= 360);
+      expect(f.contentDocument.querySelector('.sab').dataset.narrow).toBe('true');
+    });
+  });
+  run({ name: 'SlopAppBar on a phone' });
+  </script>
+</body>
+</html>

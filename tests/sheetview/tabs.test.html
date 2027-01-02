@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Sheets: file tabs, sheet tabs and column names</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The open files are the shared document tabs (SlopDocTabs) and come back after a reload; the sheet strip is SlopTabs;
+       the sticky column heads name each column from the header row.
+       Covers: sheetview/js/tabs.js, sheetview/js/state.js, sheetview/js/view.js, sheetview/js/main.js, sheetview/index.html, sheetview/css/sheetview.css, sheetview/js/filter-ui.js, shared/sheets/table.js, shared/sheets/table.css -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script type="module">
+  import { xlsxFixture, csvFixture } from './fixtures.js';
+  const { describe, it, expect, waitFor, sleep, run } = SlopTest;
+  const f = document.getElementById('app');
+  const W = () => f.contentWindow;
+  const qa = (sel) => [...W().document.querySelectorAll(sel)];
+  const q = (sel) => W().document.querySelector(sel);
+  const dataRows = () => qa('.ss-table tbody tr[data-row]');
+  const colHead = (i) => qa('.ss-table thead th')[i + 1];
+
+  /** Load the viewer and wait until its page is ready; keepTabs leaves the files of the last load to come back. */
+  async function openViewer(keepTabs = false) {
+    f.src = 'about:blank';
+    await waitFor(() => f.contentWindow && f.contentWindow.location.href === 'about:blank', { timeout: 5000 });
+    if (!keepTabs) localStorage.removeItem('slop.doctabs.sheetview.v1');
+    f.src = '../../sheetview/index.html';
+    await waitFor(() => { const w = f.contentWindow; return w && w.location.pathname.endsWith('/sheetview/index.html') && w.document.readyState === 'complete' && w.document.body && w.document.body.classList.contains('ready') && w.SlopSheetView; }, { timeout: 15000 });
+  }
+  const openFiles = async (...files) => { await W().SlopSheetView.open(files); await sleep(60); };
+  const waitRows = (n) => waitFor(() => dataRows().length === n || null, { timeout: 8000 }).catch(() => {});
+
+  describe('Slop Sheets: column names', () => {
+    it('opens the sample XLSX', async () => {
+      await openViewer();
+      expect(q('#sv-docs').hidden).toBe(true);   // only a blank tab: no strip over the empty page
+      await openFiles(await xlsxFixture());
+      await waitRows(6);
+      expect(qa('#sv-docs .sl-doctab-name').map((b) => b.textContent)).toEqual(['sales']);
+    });
+    it('the sticky column heads also name each column from the header row, so the names stay in view', async () => {
+      expect(colHead(1).querySelector('.ss-letter').textContent).toBe('B');
+      expect(colHead(1).querySelector('.ss-hname').textContent).toBe('Units');
+      expect(colHead(1).querySelector('.ss-sort').title).toBe('Sort column B (Units)');
+      expect(colHead(1).querySelector('.ss-filter').title).toBe('Filter column B (Units)');
+      colHead(1).querySelector('.ss-filter').click();
+      await waitFor(() => W().document.querySelector('.sv-filter'), { timeout: 3000 });
+      expect(q('.sv-filter .sv-fh').textContent).toContain('B (Units)');
+      [...q('.sv-filter').querySelectorAll('button')].find((b) => b.textContent === 'Cancel').click();
+    });
+
+  });
+
+  describe('Slop Sheets: the file tabs and the sheet tabs', () => {
+    it('opens a CSV as a second file tab', async () => {
+      await openFiles(csvFixture());
+      await waitFor(() => qa('#sv-docs .sl-doctab-name').length === 2, { timeout: 8000 });
+      await waitRows(4);
+    });
+    it('the files are the shared document tabs: one Tab stop, arrows switch, the sheet strip has arrows too', async () => {
+      const tabs = () => qa('#sv-docs [role="tab"]');
+      expect(tabs().length).toBe(2);
+      expect(q('#sv-docs').getAttribute('role')).toBe(null);   // the strip inside is the tablist, holding only tabs
+      expect(q('#sv-docs [role="tablist"]').querySelectorAll(':scope > :not([role="tab"])').length).toBe(0);
+      expect(tabs().map((x) => x.getAttribute('tabindex'))).toEqual(['-1', '0']);
+      tabs()[1].focus();
+      tabs()[1].dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'ArrowLeft', bubbles: true }));
+      await waitRows(6);
+      expect(q('#sv-name').textContent).toBe('sales.xlsx');
+      const sheetTabs = () => qa('#sv-sheets [role="tab"]');
+      expect(sheetTabs().map((x) => x.tabIndex)).toEqual([0, -1]);
+      sheetTabs()[0].focus();
+      sheetTabs()[0].dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'ArrowRight', bubbles: true }));
+      await waitFor(() => sheetTabs()[1].getAttribute('aria-selected') === 'true', { timeout: 3000 });
+      expect(W().document.activeElement).toBe(sheetTabs()[1]);
+      expect(q('#sv-status').textContent).toMatch(/^Notes/);
+      sheetTabs()[1].dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'Home', bubbles: true }));
+      await waitFor(() => sheetTabs()[0].getAttribute('aria-selected') === 'true', { timeout: 3000 });
+    });
+
+    it('the open files come back after a reload; Ctrl+W closes one, and the last one closed leaves the empty page', async () => {
+      await W().SlopSheetView.tabs.flush();
+      await openViewer(true);
+      await waitFor(() => qa('#sv-docs .sl-doctab-name').length === 2, { timeout: 8000 });
+      expect(qa('#sv-docs .sl-doctab-name').map((b) => b.textContent)).toEqual(['sales', 'people']);
+      await waitRows(6);
+      expect(q('#sv-name').textContent).toBe('sales.xlsx');
+      const ctrlW = () => W().document.dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true }));
+      ctrlW();
+      await waitFor(() => W().SlopSheetView.store.docs.length === 1, { timeout: 3000 });
+      expect(q('#sv-name').textContent).toBe('people.csv');
+      ctrlW();
+      await waitFor(() => !q('#sv-empty').hidden, { timeout: 3000 });
+      expect(W().SlopSheetView.store.docs.length).toBe(0);
+      expect(q('#sv-docs').hidden).toBe(true);
+    });
+  });
+
+  run({ name: 'Slop Sheets: tabs' });
+  </script>
+</body>
+</html>

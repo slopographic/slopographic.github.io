@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Notes note list tests</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The real app runs in an iframe with its own Slop Drive (the shared hub on this test origin, fresh per run). The note
+       list: arrow keys and one Tab stop, Shift- and Ctrl-click picking, the menu for several notes, dragging notes onto a
+       folder, and undo for moves and the Trash. -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="../../shared/profile/profile.js"></script>
+  <script src="../../shared/i18n/i18n.js"></script>
+  <script src="../../shared/apps.js"></script>
+  <script src="../../shared/hub.js"></script>
+  <script src="../../shared/intake/outtake.js"></script>
+  <script src="../../shared/ops/entry.js"></script>
+  <script>
+  // Covers: notes/js/pick.js, notes/js/bulk.js, notes/js/undo.js, notes/js/list.js, notes/js/side.js, notes/js/menus.js
+  // Covers: notes/js/actions.js, notes/js/store.js, notes/js/main.js, notes/css/notes.css, shared/ui/undo.js
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const f = document.getElementById('app');
+  const W = () => f.contentWindow;
+  const q = (sel) => W().document.querySelector(sel);
+  const qa = (sel) => [...W().document.querySelectorAll(sel)];
+  const rows = () => qa('#nt-notes .nt-note');
+  const titles = () => rows().map((r) => r.querySelector('.nt-note-title').textContent);
+  const row = (title) => rows().find((r) => r.querySelector('.nt-note-title').textContent === title);
+  const folderRow = (name) => qa('#nt-folders .nt-item').find((r) => r.querySelector('.nt-name').textContent === name);
+  const click = (el, mods = {}) => el.dispatchEvent(new (W().MouseEvent)('click', Object.assign({ bubbles: true, cancelable: true }, mods)));
+  const key = (el, k, mods = {}) => el.dispatchEvent(new (W().KeyboardEvent)('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, mods)));
+  async function answerPrompt(value) {
+    await waitFor(() => q('.sui-dlg input'), { timeout: 4000 });
+    q('.sui-dlg input').value = value;
+    [...W().document.querySelectorAll('.sui-dlg .sui-primary')].pop().click();
+    await waitFor(() => !q('.sui-dlg input'), { timeout: 4000 });
+  }
+  /** Opens the right-click menu of a row and picks a label (a submenu item when sub is given). */
+  async function menuPick(el, label, sub) {
+    el.dispatchEvent(new (W().MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200, button: 2 }));
+    const lbl = await waitFor(() => qa('.sui-menu .sui-lbl').find((x) => x.textContent === label), { timeout: 2000 });
+    lbl.closest('.sui-row').click();
+    if (sub) (await waitFor(() => qa('.sui-menu .sui-lbl').find((x) => x.textContent === sub), { timeout: 2000 })).closest('.sui-row').click();
+  }
+  /** Drags the row onto the target with one DataTransfer, as the browser does. */
+  function drag(from, to) {
+    const dt = new (W().DataTransfer)(), ev = (type, el) => el.dispatchEvent(new (W().DragEvent)(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
+    ev('dragstart', from); ev('dragover', to); ev('drop', to); ev('dragend', from);
+  }
+  const inFolder = async (name) => { click(folderRow(name)); await waitFor(() => folderRow(name).classList.contains('on'), { timeout: 2000 }); return titles(); };
+
+  describe('Slop Notes: the note list', () => {
+    it('sets up a notebook with three notes and a folder', async () => {
+      f.src = '../../notes/index.html';
+      await waitFor(() => W() && W().document.body && W().document.body.classList.contains('ready'), { timeout: 20000 });
+      q('#nt-nb-new').click();
+      await answerPrompt('Inbox');
+      for (const name of ['Alpha', 'Beta', 'Gamma']) {
+        q('#nt-new').click();
+        await waitFor(() => !q('#nt-note').hidden, { timeout: 4000 });
+        const el = q('#nt-title'); el.value = name; el.dispatchEvent(new (W().Event)('input', { bubbles: true }));
+      }
+      q('#nt-fd-new').click();
+      await answerPrompt('Work');
+      await waitFor(() => folderRow('Work') && rows().length === 3, { timeout: 4000 });
+    }, { timeout: 40000 });
+
+    it('the list has one Tab stop, and the arrow keys, Home and End move between the notes', () => {
+      expect(rows().filter((r) => r.tabIndex === 0).length).toBe(1);
+      const first = rows()[0];
+      first.focus();
+      key(first, 'ArrowDown');
+      expect(W().document.activeElement).toBe(rows()[1]);
+      key(rows()[1], 'End');
+      expect(W().document.activeElement).toBe(rows()[2]);
+      key(rows()[2], 'Home');
+      expect(W().document.activeElement).toBe(rows()[0]);
+      expect(rows().filter((r) => r.tabIndex === 0).length).toBe(1);
+    });
+
+    it('Shift-click picks a range and Ctrl-click drops one; the menu then acts on the picked notes', async () => {
+      const [a, , c] = titles();
+      click(row(a));
+      click(row(c), { shiftKey: true });
+      expect(rows().filter((r) => r.classList.contains('picked')).length).toBe(3);
+      click(row(c), { ctrlKey: true });
+      expect(rows().filter((r) => r.classList.contains('picked')).length).toBe(2);
+      row(a).dispatchEvent(new (W().MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200, button: 2 }));
+      await waitFor(() => qa('.sui-menu .sui-lbl').some((x) => x.textContent === '2 notes picked'), { timeout: 2000 });
+      expect(qa('.sui-menu .sui-lbl').some((x) => x.textContent === 'Move 2 notes to Trash…')).toBe(true);
+      W().SlopUI.closeMenu();
+    });
+
+    it('dragging the picked notes onto a folder moves them all, and Undo in the toast puts them back', async () => {
+      const picked = rows().filter((r) => r.classList.contains('picked')).map((r) => r.querySelector('.nt-note-title').textContent);
+      drag(row(picked[0]), folderRow('Work'));
+      expect((await inFolder('Work')).sort()).toEqual(picked.slice().sort());
+      const undo = await waitFor(() => q('.sui-toast.sui-show .sui-toast-act'), { timeout: 2000 });
+      undo.click();
+      await waitFor(() => titles().length === 0, { timeout: 3000 });
+      click(qa('#nt-folders .nt-item')[0]);   // Whole notebook
+      await waitFor(() => rows().length === 3, { timeout: 3000 });
+    });
+
+    it('Move to folder from one note\'s menu, then Ctrl+Z, takes it back out', async () => {
+      click(row('Beta'));
+      await menuPick(row('Beta'), 'Move to folder', 'Work');
+      expect(await inFolder('Work')).toEqual(['Beta']);
+      key(W().document.body, 'z', { ctrlKey: true });
+      await waitFor(() => titles().length === 0, { timeout: 3000 });
+      click(qa('#nt-folders .nt-item')[0]);
+      await waitFor(() => rows().length === 3, { timeout: 3000 });
+    });
+
+    it('moving several notes to the Trash asks once, and Undo brings them back from the Drive Trash', async () => {
+      click(row('Alpha'));
+      click(row('Beta'), { ctrlKey: true });
+      await menuPick(row('Beta'), 'Move 2 notes to Trash…');
+      await waitFor(() => q('.sui-dlg .sui-primary'), { timeout: 3000 });
+      q('.sui-dlg .sui-primary').click();
+      await waitFor(() => rows().length === 1, { timeout: 4000 });
+      const recs = async () => (await window.SlopHub.list({ trashed: 'any' })).filter((r) => r.meta && r.meta.kind === 'note');
+      expect((await recs()).filter((r) => r.trashedAt).length).toBe(2);
+      (await waitFor(() => q('.sui-toast.sui-show .sui-toast-act'), { timeout: 2000 })).click();
+      await waitFor(() => rows().length === 3, { timeout: 4000 });
+      await waitFor(async () => (await recs()).every((r) => !r.trashedAt), { timeout: 4000 });
+    });
+  });
+  run({ name: 'Slop Notes: the note list' });
+  </script>
+</body>
+</html>

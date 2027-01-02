@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slopnodes · several nodes selected, moved, copied and deleted together</title>
+  <!-- Covers: nodes/js/group.js, nodes/js/view.js, nodes/js/app.js, nodes/js/model.js, nodes/css/nodes.css, nodes/index.html -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; } iframe { width: 1280px; height: 800px; border: 0; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <iframe id="app" src="../../nodes/index.html" title="Slopnodes"></iframe>
+  <script>
+  const { describe, it, expect, run } = SlopTest;
+  const frame = document.getElementById('app');
+  const doc = () => frame.contentDocument;
+  const win = () => frame.contentWindow;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function until(fn, label, timeout = 12000) {
+    const t0 = Date.now();
+    for (;;) {
+      try { const v = fn(); if (v) return v; } catch (e) { /* not yet */ }
+      if (Date.now() - t0 > timeout) throw new Error(`timed out waiting for ${label}`);
+      await sleep(40);
+    }
+  }
+  const boxes = () => [...doc().querySelectorAll('.sn-node')];
+  const box = (name) => boxes().find((b) => b.querySelector('.sn-name').value === name);
+  const picked = () => boxes().filter((b) => b.classList.contains('is-sel')).map((b) => b.querySelector('.sn-name').value).sort();
+  const wires = () => doc().querySelectorAll('.sn-wire:not(.sn-temp)').length;
+  const pos = (b) => [parseFloat(b.style.left), parseFloat(b.style.top)];
+  const ev = (type, x, y, o = {}) => new (win().PointerEvent)(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, pointerId: 5, button: 0, pointerType: 'mouse', ...o });
+  const key = (k, o = {}) => doc().body.dispatchEvent(new (win().KeyboardEvent)('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+  const kind = (b) => b.querySelector('.sn-kind');
+  /** Shift+click on a node's head. */
+  function shiftClick(b) {
+    const r = kind(b).getBoundingClientRect();
+    kind(b).dispatchEvent(ev('pointerdown', r.left + 4, r.top + 4, { shiftKey: true }));
+    kind(b).dispatchEvent(ev('pointerup', r.left + 4, r.top + 4, { shiftKey: true }));
+  }
+
+  describe('Slopnodes: a selection of several nodes', () => {
+    it('Shift+click selects a second node and Shift+click again takes it off', async () => {
+      await until(() => boxes().length === 6, 'the example');
+      win().SlopNodesView.select('node', box('price').dataset.id);
+      shiftClick(box('qty'));
+      expect(picked()).toEqual(['price', 'qty']);
+      shiftClick(box('qty'));
+      expect(picked()).toEqual(['price']);
+      shiftClick(box('qty'));
+      expect(picked()).toEqual(['price', 'qty']);
+    });
+
+    it('dragging one of them moves both by the same step, and one undo puts both back', async () => {
+      const p0 = pos(box('price')), q0 = pos(box('qty'));
+      const head = kind(box('price')), r = head.getBoundingClientRect();
+      head.dispatchEvent(ev('pointerdown', r.left + 4, r.top + 4));
+      box('price').dispatchEvent(ev('pointermove', r.left + 30, r.top + 24));
+      box('price').dispatchEvent(ev('pointermove', r.left + 54, r.top + 44));
+      box('price').dispatchEvent(ev('pointerup', r.left + 54, r.top + 44));
+      await sleep(40);
+      expect(pos(box('price'))).toEqual([p0[0] + 50, p0[1] + 40]);
+      expect(pos(box('qty'))).toEqual([q0[0] + 50, q0[1] + 40]);
+      expect(picked()).toEqual(['price', 'qty']);
+      key('z', { ctrlKey: true });
+      await until(() => pos(box('price'))[0] === p0[0] && pos(box('qty'))[1] === q0[1], 'one undo for the group move');
+    });
+
+    it('Shift+drag on the empty canvas draws a box that selects the nodes it touches', async () => {
+      const world = doc().getElementById('sn-world'), wr = world.getBoundingClientRect(), z = win().SlopNodesView.zoomNow();
+      const at = (x, y) => [wr.left + x * z, wr.top + y * z];
+      win().SlopNodesView.select(null, null);
+      const [x1, y1] = at(300, 100), [x2, y2] = at(900, 300);
+      world.dispatchEvent(ev('pointerdown', x1, y1, { shiftKey: true }));
+      win().dispatchEvent(ev('pointermove', (x1 + x2) / 2, (y1 + y2) / 2, { shiftKey: true }));
+      expect(doc().querySelector('.sn-marquee')).toBeTruthy();
+      win().dispatchEvent(ev('pointerup', x2, y2, { shiftKey: true }));
+      expect(doc().querySelector('.sn-marquee')).toBe(null);
+      expect(picked()).toEqual(['subtotal', 'total']);
+    });
+
+    it('Ctrl+A, Ctrl+C and Ctrl+V copy the whole graph with its wires, and the copies work out the same total', async () => {
+      key('a', { ctrlKey: true });
+      expect(picked().length).toBe(6);
+      key('c', { ctrlKey: true });
+      key('v', { ctrlKey: true });
+      await until(() => boxes().length === 12, 'the pasted copies');
+      expect(wires()).toBe(10);
+      expect(picked().length).toBe(6);
+      expect(picked()).toContain('total2');
+      expect(box('total2').querySelector('.sn-res').textContent.startsWith('64.77')).toBe(true);
+      expect(box('vat2').querySelector('.sn-expr').value).toBe('total2 - subtotal2');
+    });
+
+    it('Delete removes every selected node after one question', async () => {
+      key('Delete');
+      const yes = await until(() => [...doc().querySelectorAll('.sui-dlg button')].find((b) => b.textContent.trim() === 'Delete'), 'the question');
+      expect(doc().querySelector('.sui-dlg').textContent).toContain('6 nodes');
+      yes.click();
+      await until(() => boxes().length === 6, 'the copies gone');
+      expect(wires()).toBe(5);
+      expect(box('total')).toBeTruthy();
+    });
+  });
+  run({ name: 'Slopnodes: several nodes selected together' });
+  </script>
+</body>
+</html>

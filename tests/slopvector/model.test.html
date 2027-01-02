@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SlopVector · model tests</title>
+<style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style></head>
+<body>
+  <iframe id="app" src="../../slopvector/index.html"></iframe>
+  <script src="../harness.js"></script>
+  <script src="boot.js"></script>
+  <script>
+  const { describe, it, expect } = SlopTest;
+  // Covers: slopvector/js/core/render.js, slopvector/js/core/objects.js, slopvector/js/core/textpath.js, slopvector/js/core/svgout.js
+  // Covers: slopvector/js/io/pdf.js, slopvector/js/ui/actions.js, slopvector/js/ui/menus.js, slopvector/index.html
+  const kids = () => SV.state.doc.layers[0].children;
+
+  describe('document model & history', () => {
+    it('commits, undoes and redoes with full snapshots', () => {
+      blank();
+      const L = SV.activeLayer();
+      L.children.push(SV.mk.rect(10, 10, 50, 50, 0, { fill: '#ff0000' })); SV.commit('a');
+      L.children.push(SV.mk.ellipse(100, 100, 20, 20, { fill: '#00ff00' })); SV.commit('b');
+      expect(kids().length).toBe(2);
+      SV.undo(); expect(kids().length).toBe(1);
+      SV.undo(); expect(kids().length).toBe(0);
+      SV.redo(); SV.redo(); expect(kids().map((o) => o.type)).toEqual(['rect', 'ellipse']);
+      expect(SV.isDirty()).toBe(true); SV.markSaved(); expect(SV.isDirty()).toBe(false);
+    });
+    it('does not record no-op commits', () => {
+      const h = SV.state.hIdx; SV.commit('nothing'); expect(SV.state.hIdx).toBe(h);
+    });
+    it('coalesces consecutive nudges into one undo step', () => {
+      const id = kids()[0].id; SV.select([id]);
+      const h0 = SV.state.hIdx;
+      SV.cmd.nudge(1, 0); SV.cmd.nudge(1, 0); SV.cmd.nudge(1, 0);
+      expect(SV.state.hIdx).toBe(h0 + 1); expect(SV.getObj(id).x).toBe(13);
+    });
+    it('groups, ungroups and arranges', () => {
+      const ids = kids().map((o) => o.id);
+      SV.select(ids); SV.cmd.group();
+      expect(kids()[0].type).toBe('group'); expect(kids()[0].children.length).toBe(2);
+      SV.cmd.ungroup(); expect(kids().length).toBe(2);
+      SV.select([ids[0]]); SV.cmd.arrange('front');
+      expect(kids()[1].id).toBe(ids[0]);
+    });
+    it('copies, pastes in front and duplicates with fresh ids', () => {
+      const id = kids()[0].id; SV.select([id]);
+      SV.cmd.copy(); SV.cmd.paste('front');
+      expect(kids().length).toBe(3); expect(kids()[1].id).not.toBe(id);
+      SV.cmd.duplicate(); expect(kids().length).toBe(4);
+      expect(new Set(kids().map((o) => o.id)).size).toBe(4);
+    });
+    it('makes and releases compound paths', () => {
+      blank();
+      SV.activeLayer().children.push(SV.mk.rect(0, 0, 100, 100, 0, { fill: '#000' }), SV.mk.rect(25, 25, 50, 50, 0, { fill: '#000' }));
+      SV.commit('two'); SV.select(kids().map((o) => o.id));
+      SV.cmd.makeCompound();
+      expect(kids().length).toBe(1); expect(kids()[0].subpaths.length).toBe(2); expect(kids()[0].style.rule).toBe('evenodd');
+      SV.cmd.releaseCompound(); expect(kids().length).toBe(2);
+    });
+    it('runs Pathfinder on live shapes, keeps the top style, and undoes', () => {
+      blank();
+      SV.activeLayer().children.push(SV.mk.rect(0, 0, 100, 100, 0, { fill: '#000' }), SV.mk.rect(50, 50, 100, 100, 0, { fill: '#f00' }));
+      SV.commit('two'); SV.select(kids().map((o) => o.id));
+      const np = SV.cmd.pathfinder('union');
+      expect(np.style.fill).toBe('#f00'); expect(Math.abs(area(np.subpaths))).toBeCloseTo(17500, 1e-3);
+      SV.undo(); expect(kids().length).toBe(2);
+      SV.select(kids().map((o) => o.id));
+      expect(Math.abs(area(SV.cmd.pathfinder('minus').subpaths))).toBeCloseTo(7500, 1e-3);
+    });
+    it('slopifies a shape into a named slime group', () => {
+      blank(); SV.activeLayer().children.push(SV.mk.rect(100, 100, 300, 200, 0, { fill: '#000', stroke: '#000', sw: 3 })); SV.commit('r');
+      SV.select([kids()[0].id]); SV.cmd.slopify();
+      const g = kids()[0];
+      expect(g.type).toBe('group'); expect(g.children[0].name).toBe('Slime'); expect(g.children[0].style.fill.type).toBe('linear');
+    });
+    it('aligns and distributes', () => {
+      blank();
+      [0, 50, 300].forEach((x, i) => SV.activeLayer().children.push(SV.mk.rect(x, i * 30, 20, 20, 0, {})));
+      SV.commit('three'); SV.select(kids().map((o) => o.id));
+      SV.cmd.align('top'); expect(kids().map((o) => o.y)).toEqual([0, 0, 0]);
+      SV.cmd.distribute('hcenter'); expect(kids().map((o) => o.x)).toEqual([0, 150, 300]);
+    });
+    it('locks, hides and refuses to draw on locked layers', () => {
+      SV.select(kids().map((o) => o.id)); SV.cmd.lockSel();
+      expect(kids().every((o) => o.locked)).toBe(true); expect(SV.state.sel.length).toBe(0);
+      SV.cmd.unlockAll(); expect(kids().every((o) => !o.locked)).toBe(true);
+      SV.activeLayer().locked = true; expect(SV.canDraw()).toBe(false); SV.activeLayer().locked = false;
+    });
+  });
+
+  describe('transforms', () => {
+    it('folds scale and translation into rect parameters', () => {
+      const r = SV.mk.rect(10, 20, 100, 50, 0, {});
+      SV.transformObj(r, G.scale(2, 3, 0, 0)); SV.transformObj(r, G.translate(5, 7));
+      expect([r.x, r.y, r.w, r.h]).toEqual([25, 67, 200, 150]); expect(r.m).toEqual([1, 0, 0, 1, 0, 0]);
+    });
+    it('keeps rotation in the matrix and reports exact rotated bounds', () => {
+      const r = SV.mk.rect(0, 0, 100, 100, 0, {});
+      SV.transformObj(r, G.rotate(Math.PI / 4, 50, 50));
+      expect(r.type).toBe('rect'); expect(SV.objRot(r)).toBeCloseTo(45, 1e-6);
+      expect(SV.objBBox(r).w).toBeCloseTo(100 * Math.SQRT2, 1e-6);
+    });
+    it('converts to a path only when a shape would be skewed', () => {
+      const r = SV.mk.rect(0, 0, 100, 100, 0, {});
+      SV.transformObj(r, G.rotate(0.5)); SV.transformObj(r, G.scale(2, 1));
+      expect(r.type).toBe('path'); expect(r.subpaths[0].pts.length).toBe(4);
+      const p = SV.mk.polygon(0, 0, 50, 6, {}); SV.transformObj(p, G.scale(1, 2)); expect(p.type).toBe('path');
+      const q = SV.mk.star(0, 0, 50, 20, 5, {}); SV.transformObj(q, G.scale(2, 2)); expect([q.type, q.r1, q.r2]).toEqual(['star', 100, 40]);
+      const t = SV.mk.text(0, 0, 'Hi', {}, { fill: '#000' }); SV.transformObj(t, G.scale(2, 2));
+      expect(t.type).toBe('text'); expect(t.m[0]).toBe(2);
+    });
+    it('reflects with a negative scale without breaking geometry', () => {
+      const e = SV.mk.ellipse(50, 50, 40, 20, {});
+      SV.transformObj(e, G.scale(-1, 1, 100, 0));
+      expect(e.type).toBe('ellipse'); const b = SV.objBBox(e);
+      expect(b.x).toBeCloseTo(110, 1e-9); expect(b.w).toBeCloseTo(80, 1e-9);
+    });
+    it('scales strokes only when the preference is on', () => {
+      const p = SV.mk.path(G.rectSubs(0, 0, 10, 10), { stroke: '#000', sw: 2 });
+      SV.transformObj(p, G.scale(3, 3)); expect(p.style.sw).toBe(2);
+      SV.state.prefs.scaleStrokes = true; SV.transformObj(p, G.scale(2, 2)); SV.state.prefs.scaleStrokes = false;
+      expect(p.style.sw).toBeCloseTo(4, 1e-9);
+    });
+    it('measures text with the font and alignment', () => {
+      const t = SV.mk.text(100, 100, 'Hello\nWorld', { family: 'Arial', size: 40, align: 'center' }, { fill: '#000' });
+      const lay = SV.textLayout(t);
+      expect(lay.lines.length).toBe(2); expect(lay.box.x).toBeCloseTo(100 - lay.W / 2, 1e-9);
+      expect(lay.box.h).toBeGreaterThan(80);
+    });
+    it('brings placed pictures back when Undo goes past New or Open', () => {
+      blank();
+      SV.state.doc.assets.a1 = 'data:image/png;base64,iVBORw0KGgo=';
+      SV.activeLayer().children.push(SV.mk.group([SV.mk.image('a1', 0, 0, 10, 10)])); SV.commit('place');
+      SV.loadDoc(SV.newDoc(300, 200, 'Other'), { fit: false }); SV.commit('new document');
+      expect(SV.state.doc.assets.a1).toBe(undefined);
+      SV.undo();
+      expect(kids()[0].children[0].asset).toBe('a1');
+      expect(SV.state.doc.assets.a1).toBe('data:image/png;base64,iVBORw0KGgo=');
+    });
+  });
+
+  describe('rendering', () => {
+    it('a frame writes only the objects that changed (a drag in a big document does not write every path again)', () => {
+      blank();
+      const L = SV.activeLayer();
+      for (let i = 0; i < 60; i++) L.children.push(SV.mk.rect(i * 5, i * 3, 4, 4, 0, { fill: '#336699' }));
+      SV.commit('many');
+      SV.renderNow();
+      const core = SV._core, real = core.objToSVG;
+      let n = 0;
+      core.objToSVG = function () { n++; return real.apply(this, arguments); };
+      try {
+        SV.renderNow();
+        expect(n).toBe(0);
+        const o = kids()[7];
+        SV.transformObj(o, G.translate(100, 0));
+        SV.renderNow();
+        expect(n).toBe(1);
+        expect(W.document.querySelector(`[data-id="${o.id}"]`).innerHTML).toContain(String(Math.round(SV.objBBox(o).x)));
+        SV.clearTextCache(); n = 0;
+        SV.renderNow();
+        expect(n).toBe(60);   // fonts loaded: every object is laid out again
+      } finally { core.objToSVG = real; }
+    });
+  });
+
+  describe('text on a path', () => {
+    it('Put on Path: the text follows the circle in the SVG (a textPath to its path) and in the PDF (glyphs on the curve); Release gives the path back', async () => {
+      blank();
+      const L = SV.activeLayer();
+      const t = SV.mk.text(10, 10, 'ROUND BADGE', { family: 'Arial', size: 16, align: 'left' }, { fill: '#000000' });
+      const e = SV.mk.ellipse(200, 150, 80, 80, { stroke: '#000000', sw: 1 });
+      L.children.push(t, e); SV.commit('two');
+      SV.select([t.id, e.id]);
+      expect(SV.actions['type.onPath'].enabled()).toBe(true);
+      SV.runAction('type.onPath');
+      expect(kids().length).toBe(1);
+      const o = kids()[0];
+      expect(!!o.onPath).toBe(true);
+      const svg = IO.exportSVG();
+      const m = /<textPath href="#([^"]+)"[^>]*>ROUND BADGE<\/textPath>/.exec(svg);
+      expect(!!m).toBe(true);
+      expect(svg).toContain('<path id="' + m[1] + '"');
+      const doc = new W.DOMParser().parseFromString(svg, 'image/svg+xml');
+      expect(doc.getElementById(m[1]).tagName).toBe('path');
+      const gl = SV.textPath.glyphs(o, () => 10);
+      expect(gl.length).toBe(11);
+      for (const g of gl) expect(Math.abs(Math.hypot(g.x + 5 * Math.cos(g.a) - 200, g.y + 5 * Math.sin(g.a) - 150) - 80)).toBeLessThan(0.5);
+      const box = SV.objBBox(o);
+      expect(box.w).toBeGreaterThan(160);
+      const pdf = await IO.buildPDF();
+      expect(pdf.size).toBeGreaterThan(300);
+      o.onPath.offset = 25; SV.commit('start');
+      expect(SV.textPath.glyphs(o, () => 10)[0].y).toBeGreaterThan(SV.textPath.glyphs(Object.assign({}, o, { onPath: { subs: o.onPath.subs, offset: 0 } }), () => 10)[0].y);
+      SV.select([o.id]);
+      SV.runAction('type.releasePath');
+      expect(kids().length).toBe(2);
+      expect(kids().some((x) => x.type === 'path')).toBe(true);
+      expect(!!kids().find((x) => x.type === 'text').onPath).toBe(false);
+      SV.undo();
+      expect(!!kids()[0].onPath).toBe(true);
+    });
+  });
+
+  SlopTest.run({ name: 'SlopVector · model' });
+  </script>
+</body>
+</html>

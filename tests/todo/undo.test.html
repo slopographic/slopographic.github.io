@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>To-do · Undo after a tick or a delete, the row menu, and several tasks selected at once</title>
+  <!--
+    Covers: todo/js/ui/actions.js
+    Covers: todo/js/ui/select.js
+    Covers: todo/js/ui/list.js
+    Covers: todo/js/ui/app.js
+    Covers: todo/css/todo.css
+    Covers: todo/index.html
+  -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const todo = document.createElement('iframe');
+  todo.style.cssText = 'width:1100px;height:760px;border:0;position:fixed;left:0;top:0;background:#111';
+  todo.src = '../../todo/index.html';
+  document.body.append(todo);
+  const tw = () => todo.contentWindow, td = () => todo.contentDocument;
+  const booted = () => tw() && tw().SlopTodo && td().getElementById('tBoot') && td().getElementById('tBoot').hidden;
+  const get = async (id) => (await tw().SlopData.store.get('tasks', id)).value;
+  const row = (id) => td().querySelector(`.t-row[data-id="${id}"]`);
+  const toast = () => td().querySelector('.sui-toast.sui-show');
+  const undoBtn = () => td().querySelector('.sui-toast.sui-show .sui-toast-act');
+  const put = async (o) => (await tw().SlopData.store.put('tasks', { list: 'Inbox', done: false, priority: 'none', tags: [], ...o })).value;
+  const menuRow = (label) => [...td().querySelectorAll('.sui-menu .sui-row')].find((b) => b.textContent.trim().startsWith(label));
+  let today, tomorrow;
+
+  describe('To-do: undo, the row menu and a selection', () => {
+    it('ticking a weekly task moves it a week on, the toast says so, and Undo moves it back', async () => {
+      await waitFor(booted, { timeout: 20000 });
+      const T = tw().SlopTime;
+      today = T.todayIn(tw().SlopTodo.state.zone);
+      tomorrow = T.addDays(today, 1);
+      const t = await put({ title: 'Water plants', due: today, freq: 'weekly', tz: T.deviceZone() });
+      await waitFor(() => row(t.id), { timeout: 8000 });
+      row(t.id).querySelector('.t-check').click();
+      await waitFor(async () => (await get(t.id)).due === T.addDays(today, 7), { timeout: 8000 });
+      await waitFor(() => !row(t.id), { timeout: 8000 });
+      expect(toast().textContent).toContain('Water plants is next due');
+      undoBtn().click();
+      await waitFor(async () => (await get(t.id)).due === today, { timeout: 8000 });
+      await waitFor(() => row(t.id), { timeout: 8000 });
+      expect((await get(t.id)).done).toBe(false);
+    });
+
+    it('Ctrl+Z reopens a one-off task that was ticked by mistake', async () => {
+      const t = await put({ title: 'Send invoice', due: today });
+      await waitFor(() => row(t.id), { timeout: 8000 });
+      row(t.id).querySelector('.t-check').click();
+      await waitFor(async () => (await get(t.id)).done === true, { timeout: 8000 });
+      td().body.dispatchEvent(new (tw().KeyboardEvent)('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }));
+      await waitFor(async () => (await get(t.id)).done === false, { timeout: 8000 });
+    });
+
+    it('the row menu moves a task to tomorrow, and it leaves Today', async () => {
+      const t = await put({ title: 'Call the bank', due: today });
+      await waitFor(() => row(t.id), { timeout: 8000 });
+      const r = row(t.id).getBoundingClientRect();
+      row(t.id).querySelector('.t-title').dispatchEvent(new (tw().MouseEvent)('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 60, clientY: r.top + 10 }));
+      const item = await waitFor(() => menuRow('Due tomorrow'), { timeout: 4000 });
+      expect(menuRow('Move to list')).toBeTruthy();
+      item.click();
+      await waitFor(async () => (await get(t.id)).due === tomorrow, { timeout: 8000 });
+      await waitFor(() => !row(t.id), { timeout: 8000 });
+    });
+
+    it('Select, a box and a Shift+click on another pick a range; Delete removes them and their subtasks, and Undo brings all back', async () => {
+      const a = await put({ title: 'A first', due: today, dueTime: '08:00' });
+      const b = await put({ title: 'B second', due: today, dueTime: '08:01' });
+      const c = await put({ title: 'C third', due: today, dueTime: '08:02' });
+      const sub = await put({ title: 'B sub', parentId: b.id });
+      await waitFor(() => row(a.id) && row(b.id) && row(c.id) && row(sub.id), { timeout: 8000 });
+      td().getElementById('tSelect').click();
+      await waitFor(() => row(a.id).querySelector('.t-pick'), { timeout: 4000 });
+      row(a.id).querySelector('.t-pick').click();
+      row(c.id).querySelector('.t-pick').dispatchEvent(new (tw().MouseEvent)('click', { bubbles: true, cancelable: true, shiftKey: true }));
+      expect(row(b.id).querySelector('.t-pick').checked).toBe(true);
+      expect(td().querySelector('#tBulk .bulk-n').textContent).toContain('4 selected');   // the three and B's subtask, which sits between them
+      const del = [...td().querySelectorAll('#tBulk button')].find((x) => x.textContent === 'Delete');
+      del.click();
+      await waitFor(async () => !(await get(a.id)) && !(await get(b.id)) && !(await get(c.id)) && !(await get(sub.id)), { timeout: 8000 });
+      expect(toast().textContent).toContain('Deleted 4 tasks');
+      undoBtn().click();
+      await waitFor(async () => (await get(a.id)) && (await get(c.id)) && (await get(sub.id)), { timeout: 8000 });
+      expect((await get(sub.id)).parentId).toBe(b.id);
+      await waitFor(() => row(sub.id), { timeout: 8000 });
+    });
+  });
+
+  run({ name: 'To-do · undo, row menu, selection' });
+  </script>
+</body>
+</html>

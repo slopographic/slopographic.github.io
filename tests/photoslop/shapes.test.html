@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop shapes</title>
+  <!-- Covers: photoslop/js/tools/shape-layer.js, photoslop/js/tools/fill.js, photoslop/js/tools/stroke.js, photoslop/js/io/save.js,
+       photoslop/js/io/psd-meta.js, photoslop/js/io/formats.js, photoslop/js/core/ops.js, photoslop/js/core/model.js -->
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="shape-helpers.js"></script>
+  <script>
+  const { describe, it, expect, sleep, run, pixel } = SlopTest;
+  /** The numbers of a point or box, rounded (pointer positions come back through the view as fractions). */
+  const rnd = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
+
+  describe('PhotoSlop shape tools', () => {
+    it('the rounded rectangle tool draws a rounded shape layer, and the radius field changes it', async () => {
+      await bootApp();
+      shapeDoc();
+      await setKind('rounded');
+      expect(W.T.shape.kind).toBe('rounded');
+      await setOpt('Corner radius', 32);
+      const layers0 = W.D.layers.length;
+      drag({ x: 100, y: 100 }, { x: 300, y: 200 });
+      await sleep(40);
+      expect(W.D.layers.length).toBe(layers0 + 1);
+      const L = W.activeLayer();
+      expect(L.shape.kind).toBe('rounded');
+      expect(L.shape.radius).toBe(32);
+      // Radius 32 on a 200 x 100 box: the top-left corner pixel is outside the curve, the middle of the edge is inside.
+      expect(pixel(L.canvas, 101, 101)[3]).toBe(0);
+      expect(pixel(L.canvas, 200, 101)[3]).toBeGreaterThan(0);
+      const steps0 = W.Hist.idx;
+      await setOpt('Corner radius', 60);
+      await sleep(500);
+      const L2 = W.activeLayer();
+      expect(L2.shape.radius).toBe(60);
+      // 60 clamps to 50 on this box (100 / 2 limit per side), so the corner is still cut and the edge is solid
+      expect(pixel(L2.canvas, 101, 101)[3]).toBe(0);
+      expect(pixel(L2.canvas, 200, 101)[3]).toBeGreaterThan(0);
+      expect(W.Hist.idx).toBe(steps0 + 1);
+    }, { timeout: 60000 });
+
+    it('a plain rectangle is square until its radius is set, and the radius edits the same layer', async () => {
+      shapeDoc({ kind: 'rect' });
+      drag({ x: 120, y: 120 }, { x: 320, y: 220 });
+      await sleep(40);
+      const L = W.activeLayer();
+      expect(L.shape.kind).toBe('rect');
+      expect(pixel(L.canvas, 121, 121)[3]).toBeGreaterThan(0);
+      await setOpt('Corner radius', 40);
+      await sleep(50);
+      expect(pixel(W.activeLayer().canvas, 121, 121)[3]).toBe(0);
+      expect(W.activeLayer().shape.radius).toBe(40);
+    }, { timeout: 60000 });
+
+    it('every kind is an editable shape layer drawn from its record', async () => {
+      for (const kind of ['rect', 'rounded', 'ellipse', 'polygon', 'star', 'heart', 'line']) {
+        shapeDoc({ kind, radius: kind === 'rounded' ? 20 : 0, sides: 6 });
+        drag({ x: 100, y: 80 }, { x: 300, y: 220 });
+        await sleep(30);
+        const L = W.activeLayer(), sh = L.shape;
+        expect(!!sh).toBe(true);
+        expect(sh.kind).toBe(kind);
+        expect(sh.v).toBe(2);
+        if (kind === 'line') {
+          expect(rnd(sh.a)).toEqual({ x: 100, y: 80 });
+          expect(rnd(sh.b)).toEqual({ x: 300, y: 220 });
+          expect(isColor(at(L, 200, 150), '#0000ff')).toBe(true);   // a line is drawn in its stroke colour
+        } else {
+          expect(rnd(sh.r)).toEqual({ x: 100, y: 80, w: 200, h: 140 });
+          expect(isColor(at(L, 200, 150), '#ff0000')).toBe(true);   // the fill colour in the middle
+          if (kind === 'polygon' || kind === 'star') expect(sh.sides).toBe(6);
+        }
+        expect(at(L, 20, 20)[3]).toBe(0);
+        // the canvas is the record's rendering
+        const again = W.renderShapeLayer(sh);
+        expect(pixel(again, 200, 150)).toEqual(at(L, 200, 150));
+      }
+    }, { timeout: 60000 });
+
+    it('Shift draws a square and snaps a line to 45°', async () => {
+      shapeDoc({ kind: 'ellipse' });
+      drag({ x: 100, y: 100 }, { x: 200, y: 160 }, { shiftKey: true });
+      await sleep(30);
+      expect(rnd(W.activeLayer().shape.r)).toEqual({ x: 100, y: 100, w: 100, h: 100 });
+      shapeDoc({ kind: 'line' });
+      drag({ x: 100, y: 100 }, { x: 200, y: 110 }, { shiftKey: true });
+      await sleep(30);
+      const b = W.activeLayer().shape.b;
+      expect(Math.round(b.y)).toBe(100);
+    }, { timeout: 30000 });
+
+    it('fill and stroke colours, and the stroke position, render the right pixels', async () => {
+      shapeDoc();
+      const rec = (o) => Object.assign({ v: 2, kind: 'rect', r: { x: 100, y: 100, w: 200, h: 100 }, radius: 0, sides: 5, fill: true, fillColor: '#ff0000', stroke: true, strokeColor: '#0000ff', strokeW: 10, strokePos: 'center' }, o);
+      let c = W.renderShapeLayer(rec());
+      expect(isColor(pixel(c, 200, 150), '#ff0000')).toBe(true);
+      expect(isColor(pixel(c, 100, 150), '#0000ff')).toBe(true);   // centred on the edge: 5 px each side
+      expect(isColor(pixel(c, 96, 150), '#0000ff')).toBe(true);
+      expect(pixel(c, 93, 150)[3]).toBe(0);
+      c = W.renderShapeLayer(rec({ strokePos: 'inside' }));
+      expect(isColor(pixel(c, 105, 150), '#0000ff')).toBe(true);
+      expect(isColor(pixel(c, 112, 150), '#ff0000')).toBe(true);
+      expect(pixel(c, 97, 150)[3]).toBe(0);
+      c = W.renderShapeLayer(rec({ strokePos: 'outside' }));
+      expect(isColor(pixel(c, 94, 150), '#0000ff')).toBe(true);
+      expect(isColor(pixel(c, 102, 150), '#ff0000')).toBe(true);
+      expect(pixel(c, 88, 150)[3]).toBe(0);
+      c = W.renderShapeLayer(rec({ fill: false }));
+      expect(pixel(c, 200, 150)[3]).toBe(0);   // no fill: only the outline
+      expect(isColor(pixel(c, 100, 150), '#0000ff')).toBe(true);
+      c = W.renderShapeLayer(rec({ stroke: false }));
+      expect(isColor(pixel(c, 100, 150), '#ff0000')).toBe(true);
+      expect(pixel(c, 96, 150)[3]).toBe(0);
+      // through the tool: an ellipse with a green fill and a black outside stroke
+      shapeDoc({ kind: 'ellipse', fillColor: '#00ff00', stroke: true, strokeColor: '#000000', strokeW: 8, strokePos: 'outside' });
+      drag({ x: 100, y: 100 }, { x: 300, y: 200 });
+      await sleep(30);
+      const L = W.activeLayer();
+      expect(isColor(at(L, 200, 150), '#00ff00')).toBe(true);
+      expect(isColor(at(L, 200, 96), '#000000')).toBe(true);
+    }, { timeout: 30000 });
+
+    it('old records (no colours of their own) still load, drawn as before: fill fg, stroke bg or fg', async () => {
+      shapeDoc();
+      const old = { kind: 'rect', r: { x: 100, y: 100, w: 200, h: 100 }, radius: 0, fill: true, stroke: true, strokeW: 10, fg: '#ff0000', bg: '#00ff00' };
+      let c = W.renderShapeLayer(old);
+      expect(isColor(pixel(c, 200, 150), '#ff0000')).toBe(true);
+      expect(isColor(pixel(c, 100, 150), '#00ff00')).toBe(true);
+      c = W.renderShapeLayer(Object.assign({}, old, { fill: false, stroke: false }));   // the old tool always stroked an unfilled shape, in fg
+      expect(pixel(c, 200, 150)[3]).toBe(0);
+      expect(isColor(pixel(c, 100, 150), '#ff0000')).toBe(true);
+      c = W.renderShapeLayer(Object.assign({}, old, { stroke: false }));
+      expect(pixel(c, 96, 150)[3]).toBe(0);
+      // an old record saved in a PSD reopens as a shape layer, and an edit writes it in the new form with its colours
+      W.addLayer({ name: 'Old', canvas: W.renderShapeLayer(old), shape: old }, 'Old shape');
+      const doc = await W.readPSD(W.writePSD());
+      const back = doc.layers.find((l) => l.name === 'Old');
+      expect(back.shape.fg).toBe('#ff0000');
+      W.openDocTab(doc.w, doc.h, doc.layers, 'Old');
+      W.D.activeId = W.D.layers.find((l) => l.name === 'Old').id;
+      W.selectTool('move'); W.selectTool('shape');   // selecting it loads its values into the bar
+      expect(W.T.shape.fillColor).toBe('#ff0000');
+      expect(W.T.shape.strokeColor).toBe('#00ff00');
+      await setOpt('Corner radius', 20);
+      const sh = W.activeLayer().shape;
+      expect(sh.v).toBe(2); expect(sh.radius).toBe(20); expect(sh.fillColor).toBe('#ff0000'); expect(sh.strokeColor).toBe('#00ff00');
+    }, { timeout: 30000 });
+
+    it('the record survives undo and redo, duplicate, tabs, autosave, PSD; ORA keeps its pixels', async () => {
+      shapeDoc({ kind: 'star', sides: 7 });
+      drag({ x: 100, y: 60 }, { x: 300, y: 240 });
+      await sleep(30);
+      const id = W.activeLayer().id;
+      await setOpt('Sides', 9);
+      expect(W.activeLayer().shape.sides).toBe(9);
+      W.undo();
+      expect(W.activeLayer().shape.sides).toBe(7);
+      expect(W.T.shape.sides).toBe(7);   // the bar follows the layer
+      W.redo();
+      expect(W.activeLayer().shape.sides).toBe(9);
+      W.duplicateLayer();
+      const copy = W.activeLayer();
+      expect(copy.id === id).toBe(false);
+      expect(copy.shape.kind).toBe('star'); expect(copy.shape.sides).toBe(9);
+      // tabs: another document and back
+      const rec = W.CUR;
+      W.newDocTab(100, 100, '#ffffff', 'Other');
+      W.switchToDoc(rec);
+      expect(W.activeLayer().shape.sides).toBe(9);
+      // autosave
+      await W.autosave();
+      const saved = await W.idbDo('readonly', (st) => st.get('doc:' + W.CUR.id));
+      const layers = await W.docFromSaved(saved);
+      const i = W.layerIndex(copy.id);
+      expect(layers[i].shape.kind).toBe('star'); expect(layers[i].shape.sides).toBe(9);
+      // PSD
+      const psd = await W.readPSD(W.writePSD());
+      expect(psd.layers[i].shape.kind).toBe('star'); expect(psd.layers[i].shape.sides).toBe(9);
+      // ORA holds pixels only: the star is there as pixels
+      const ora = await W.readORA(await (await W.writeORA()).arrayBuffer());
+      const oL = ora.layers[i];
+      expect(!!oL.shape).toBe(false);
+      expect(at(oL, 200, 150)[3]).toBeGreaterThan(0);
+    }, { timeout: 60000 });
+
+    it('moving keeps the record; painting rasterizes it; rotating the image drops it and keeps the pixels', async () => {
+      shapeDoc({ kind: 'ellipse' });
+      drag({ x: 100, y: 100 }, { x: 200, y: 200 });
+      await sleep(30);
+      W.moveBy({ L: W.activeLayer() }, 50, 0);
+      const L = W.activeLayer();
+      expect(!!L.shape).toBe(true);
+      expect(isColor(SlopTest.pixel(W.flattenCanvas(), 200, 150), '#ff0000')).toBe(true);
+      W.editableLayer(true);
+      expect(!!W.activeLayer().shape).toBe(false);
+      W.undo();
+      W.transformCanvas('cw');
+      expect(!!W.activeLayer().shape).toBe(false);
+    }, { timeout: 30000 });
+  });
+  run({ name: 'PhotoSlop shapes' });
+  </script>
+</body>
+</html>

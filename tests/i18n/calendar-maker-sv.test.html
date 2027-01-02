@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Calendar Maker in Swedish</title>
+  <!-- Covers: calendar-maker/index.html, calendar-maker/i18n/index.js, calendar-maker/i18n/sv/app.js, calendar-maker/js/app/panel.js, calendar-maker/js/app/main.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script src="app-sv.js"></script>
+  <script>
+  AppSv.spec({
+    name: 'Slop Calendar Maker', path: '../../calendar-maker/index.html', ns: 'calendar-maker',
+    ready: (doc) => doc.querySelector('#cm-pdf') && doc.querySelector('.cm-card'),
+    checks: [
+      ['#cm-pdf', 'Ladda ner PDF', 'Download PDF'],
+      ['#cm-print', 'Skriv ut', 'Print'],
+      ['#cm-layouts', 'Väggplanering', 'Wall planner'],
+      ['#cm-panel', 'Helgdagar', 'Holidays'],
+      ['#cm-panel', 'Vattenstämpel', 'Watermark'],
+      ['#cm-view', 'Kalendersidor', 'Calendar pages', 'aria-label'],
+    ],
+  });
+  SlopTest.run({ name: 'Slop Calendar Maker in Swedish' });
+  </script>
+</body>
+</html>

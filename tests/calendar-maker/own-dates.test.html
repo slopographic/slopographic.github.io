@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Calendar Maker: the person's own dates, one at a time, pasted, imported and from the assistant</title>
+  <!-- Covers: calendar-maker/js/app/date-dialogs.js, calendar-maker/js/app/dates.js, calendar-maker/js/core/own.js,
+       calendar-maker/js/ai-commands.js, shared/calendar/ics.js -->
+  <style>body { margin: 0; background: #111; }</style>
+</head>
+<body>
+<script src="../harness.js"></script>
+<script>
+const { describe, it, expect, waitFor, sleep } = SlopTest;
+let f = null;
+const W = () => f.contentWindow, D = () => f.contentDocument, q = (s) => D().querySelector(s), qa = (s) => [...D().querySelectorAll(s)];
+const app = () => W().CalApp, pageTexts = () => qa('#cm-pages text').map((t) => t.textContent);
+const button = (text) => qa('button').find((b) => b.textContent === text);
+const field = (label) => { const l = qa('.cm-dlg label').find((x) => x.textContent.startsWith(label)); return l.htmlFor ? D().getElementById(l.htmlFor) : l.querySelector('input'); };
+const set = (node, value) => { node.value = value; node.dispatchEvent(new (W().Event)('input', { bubbles: true })); node.dispatchEvent(new (W().Event)('change', { bubbles: true })); };
+const ok = () => q('.cm-dlg .sui-foot .sui-btn:last-child').click();
+const closed = () => waitFor(() => !q('.cm-dlg'), { timeout: 10000 });
+
+async function open() {
+  await new Promise((res) => { const r = indexedDB.deleteDatabase('slop-session'); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+  f = document.createElement('iframe');
+  f.style.cssText = 'width:1280px;height:800px;border:0;display:block';
+  f.src = '../../calendar-maker/index.html?country=SE&year=2027&lang=en-GB';
+  document.body.replaceChildren(f);
+  await waitFor(() => f.contentWindow && f.contentWindow.CalApp && f.contentWindow.CalApp.ready, { timeout: 40000 });
+}
+
+describe('Own dates', () => {
+  it('a date every second week is added, drawn, and changed by a click on it', async () => {
+    await open();
+    button('Add a date…').click();
+    set(field('What is it?'), 'Bins');
+    set(field('Date'), '2027-01-05');
+    set(field('Repeat'), 'week2');
+    ok(); await closed();
+    expect(app().design.events).toEqual([{ date: '2027-01-05', text: 'Bins', yearly: false, color: '', repeat: 'week', every: 2 }]);
+    await waitFor(() => pageTexts().filter((s) => s === 'Bins').length >= 2, { timeout: 20000 });
+    expect(q('.cm-dates li').textContent).toMatch(/Bins.*Every second week/);
+    q('.cm-date-edit').click();
+    expect(field('Repeat').value).toBe('week2');
+    expect(field('Number of them').getBoundingClientRect().height).toBe(0);   // asked for only when it counts
+    set(field('Repeat'), 'days');
+    expect(field('Number of them').getBoundingClientRect().height).toBeGreaterThan(0);
+    set(field('Last day'), '2027-01-06');
+    ok(); await closed();
+    expect(app().design.events).toEqual([{ date: '2027-01-05', text: 'Bins', yearly: false, color: '', end: '2027-01-06', repeat: 'day', every: 8 }]);
+  }, { timeout: 90000 });
+
+  it('a last day before the first is refused and the dialog stays', async () => {
+    button('Add a date…').click();
+    set(field('What is it?'), 'Trip'); set(field('Date'), '2027-07-05'); set(field('Last day'), '2027-07-01');
+    ok(); await sleep(50);   // the button rests until its answer is in
+    expect(!!q('.cm-dlg')).toBe(true);
+    set(field('Last day'), '2027-07-25'); set(field('Repeat'), 'once');
+    field('A day off').click();
+    ok(); await closed();
+    const trip = app().design.events.find((e) => e.text === 'Trip');
+    expect([trip.end, trip.off, trip.yearly].join()).toBe('2027-07-25,true,false');
+  }, { timeout: 60000 });
+
+  it('a pasted list shows what it understood before it is added; a .csv file opens the same dialog', async () => {
+    button('Paste a list…').click();
+    set(q('.cm-paste'), '2017-03-02\tAlva\n14 May Grandma\nnothing here');
+    expect(q('.cm-dlg [role="status"]').textContent).toBe('2 dates found · 1 line without a date');
+    ok(); await closed();
+    expect(app().design.events.filter((e) => e.yearly).map((e) => e.date + e.text).join()).toBe('2017-03-02Alva,2027-05-14Grandma');
+    W().SlopIntake.pickFiles = async () => [new (W().File)(['Name;Born\nBen;2015-04-02\n'], 'family.csv', { type: 'text/csv' })];
+    button('Import .ics…').click();
+    await waitFor(() => q('.cm-paste') && q('.cm-paste').value.includes('Ben'), { timeout: 20000 });
+    ok(); await closed();
+    expect(app().design.events.some((e) => e.text === 'Ben' && e.date === '2015-04-02')).toBe(true);
+  }, { timeout: 60000 });
+
+  it('an .ics file keeps its repeats and several days; old single dates stay out', async () => {
+    app().set({ events: [] });
+    const block = (...lines) => ['BEGIN:VEVENT', ...lines, 'END:VEVENT'];
+    const text = ['BEGIN:VCALENDAR', ...block('UID:1', 'SUMMARY:Gym', 'DTSTART;VALUE=DATE:20270104', 'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH'),
+      ...block('UID:2', 'SUMMARY:Trip', 'DTSTART;VALUE=DATE:20270705', 'DTEND;VALUE=DATE:20270712'), ...block('UID:3', 'SUMMARY:Long ago', 'DTSTART;VALUE=DATE:20150101'),
+      ...block('UID:4', 'SUMMARY:Ann', 'DTSTART;VALUE=DATE:19800314', 'RRULE:FREQ=YEARLY'), 'END:VCALENDAR'].join('\r\n');
+    await app().dates.importIcs(new (W().File)([text], 'a.ics', { type: 'text/calendar' }));
+    const got = app().design.events.map((e) => [e.date, e.text, e.repeat || (e.yearly ? 'year' : ''), e.every || '', e.end || ''].join(' ').trim());
+    expect(got).toEqual(['1980-03-14 Ann year', '2027-01-04 Gym week 2', '2027-01-07 Gym week 2', '2027-07-05 Trip   2027-07-11']);
+  }, { timeout: 60000 });
+
+  it('the assistant adds repeats, several days and days off in words', async () => {
+    app().set({ events: [] });
+    await W().SlopCmd.prepare();
+    const run = (args) => W().SlopCmd.get('calendar-maker.ai.add-dates').run(args);
+    await run({ dates: '2027-01-05 Bins every 2 weeks until 2027-06-30\n2027-07-05 to 2027-07-25 Holiday day off\n2017-03-02 Alva yearly' });
+    const [alva, bins, trip] = app().design.events;
+    expect([alva.text, alva.yearly, bins.text, bins.repeat, bins.every, bins.until, trip.text, trip.end, trip.off].join()).toBe('Alva,true,Bins,week,2,2027-06-30,Holiday,2027-07-25,true');
+    let why = '';
+    try { await run({ dates: '2027-02-30 Never' }); } catch (e) { why = e.message; }
+    expect(why).toMatch(/Not a date line/);
+  }, { timeout: 60000 });
+});
+SlopTest.run({ name: 'Slop Calendar Maker: own dates' });
+</script>
+</body>
+</html>

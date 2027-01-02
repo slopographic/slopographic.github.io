@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fixture: a page opened with ?fresh whose service worker never finishes updating</title>
+  <script>
+  // The worker's update() never settles, as when a new release is still precaching the whole site. The controller's
+  // messages go to the test page (window.parent.__posted), so they are still there after the reload. With ?offline the
+  // site cannot be reached.
+  window.__updateCalls = 0;
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: {
+    getRegistration: async () => ({ update: () => { window.__updateCalls++; return new Promise(() => {}); } }),
+    register: async () => ({}), addEventListener() {},
+    controller: { postMessage: (m) => { (window.parent.__posted = window.parent.__posted || []).push(m); } },
+  } });
+  if (new URLSearchParams(location.search).has('offline')) window.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+  </script>
+  <script src="../../shared/pwa.js"></script>
+</head>
+<body>fixture</body>
+</html>

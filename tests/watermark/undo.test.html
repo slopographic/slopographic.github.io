@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Watermark: undo and keys</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- Every change to the watermark is an undo step (Ctrl+Z); a run of changes to one slider is one step, and Reset
+       can be undone with the groups it cleared. The page's actions have keys: Ctrl+Enter, Ctrl+S, Esc. -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: watermark/js/settings.js, watermark/js/commands.js, watermark/js/main.js, shared/ui/undo.js
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  const f = document.getElementById('app');
+  const W = () => f.contentWindow;
+  const q = (sel) => W().document.querySelector(sel);
+  const qa = (sel) => [...W().document.querySelectorAll(sel)];
+  const ev = (name) => new (W().Event)(name, { bubbles: true });
+
+  async function open() {
+    localStorage.removeItem('slopwatermark.setup');
+    f.src = 'about:blank';
+    await waitFor(() => f.contentWindow && f.contentWindow.location.href === 'about:blank', { timeout: 5000 });
+    f.src = '../../watermark/index.html';
+    await waitFor(() => { const w = f.contentWindow; return w && w.location.pathname.endsWith('/watermark/index.html') && w.document.body && w.document.body.classList.contains('ready'); }, { timeout: 20000 });
+    await sleep(60);
+    return W();
+  }
+  async function picture(name, w = 120, h = 160) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#2050a0'; g.fillRect(0, 0, w, h);
+    return new File([await new Promise((r) => c.toBlob(r, 'image/png'))], name, { type: 'image/png' });
+  }
+  function set(el, value) {
+    if (el.type === 'checkbox') el.checked = value; else el.value = value;
+    el.dispatchEvent(ev('input')); el.dispatchEvent(ev('change'));
+  }
+  /** A key press on the page, as a person makes it (Ctrl on Linux and Windows). */
+  function key(k, mods = {}) {
+    W().document.body.dispatchEvent(new (W().KeyboardEvent)('keydown', Object.assign({ key: k, bubbles: true, cancelable: true }, mods)));
+  }
+  const ctrl = (k) => { const mac = !!(W().SlopCmd && W().SlopCmd.mac); key(k, { ctrlKey: !mac, metaKey: mac }); };
+  const layers = () => W().WMSettings.spec().layers;
+
+  describe('Slop Watermark: undo', () => {
+    it('a removed layer comes back with Ctrl+Z, and the toast says what was undone', async () => {
+      await open();
+      q('.swp-add[data-add="text"]').click();
+      expect(layers().length).toBe(2);
+      q('.swp-stack .swp-danger').click();
+      expect(layers().length).toBe(1);
+      ctrl('z');
+      await waitFor(() => layers().length === 2, { timeout: 3000 });
+      await waitFor(() => [...W().document.querySelectorAll('.sui-toast')].some((x) => /Remove layer/.test(x.textContent)), { timeout: 3000 });
+      expect(qa('.swp-layers li').length).toBe(2);
+    });
+
+    it('a run of slider changes is one step', async () => {
+      await open();
+      const was = layers()[0].opacity, slider = q('.swp [data-f="opacity"]');
+      for (const v of [20, 30, 40]) set(slider, v);
+      expect(layers()[0].opacity).toBe(0.4);
+      ctrl('z');
+      await waitFor(() => layers()[0].opacity === was, { timeout: 3000 });
+      expect(W().WMSettings.canUndo()).toBe(false);
+    });
+
+    it('Reset clears the groups, and Undo in its toast puts them and the layers back', async () => {
+      const w = await open();
+      await w.WMItems.add(await picture('p.png'));
+      w.WMApp.refresh();
+      q('.swp-add[data-add="text"]').click();
+      w.WMSettings.setGroup('portrait', Object.assign({}, w.WMSettings.group('portrait'), { on: true, scale: 0.5 }));
+      expect(w.WMSettings.group('portrait').on).toBe(true);
+      [...q('#wm-settings').querySelectorAll('.swp-actions > button')][0].click();
+      expect(layers().length).toBe(1);
+      expect(w.WMSettings.group('portrait').on).not.toBe(true);
+      const undoBtn = await waitFor(() => [...w.document.querySelectorAll('.sui-toast button')].find((b) => b.textContent === 'Undo'), { timeout: 3000 });
+      undoBtn.click();
+      await waitFor(() => layers().length === 2, { timeout: 3000 });
+      expect(w.WMSettings.group('portrait').on).toBe(true);
+      expect(w.WMSettings.group('portrait').scale).toBe(0.5);
+    });
+
+    it('Ctrl+Z in the watermark text box is the box\'s own undo', async () => {
+      await open();
+      q('.swp-add[data-add="text"]').click();
+      const box = q('.swp [data-f="text"]');
+      box.focus();
+      box.dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'z', ctrlKey: true, metaKey: /Mac/.test(navigator.platform), bubbles: true, cancelable: true }));
+      await sleep(50);
+      expect(layers().length).toBe(2);
+    });
+  });
+
+  describe('Slop Watermark: keys', () => {
+    it('Ctrl+Enter applies to every file, Ctrl+S downloads the ZIP, and the palette shows the keys', async () => {
+      const w = await open();
+      await w.WMItems.add(await picture('a.png'));
+      w.WMApp.refresh();
+      let zipped = 0;
+      const realZip = w.WMApp.downloadZip;
+      w.WMApp.downloadZip = () => { zipped++; };
+      try {
+        ctrl('Enter');
+        await waitFor(() => w.WMItems.outCount() === 1 && !w.WMApp.busy(), { timeout: 20000 });
+        ctrl('s');
+        await waitFor(() => zipped === 1, { timeout: 3000 });
+      } finally { w.WMApp.downloadZip = realZip; }
+      expect(w.SlopCmd.keysFor('wm.apply').length).toBe(1);
+      expect(w.SlopCmd.keysFor('wm.open').length).toBe(1);
+      expect(w.SlopCmd.keysFor('wm.cancel')).toEqual([w.SlopCmd.format('Escape')]);
+    }, { timeout: 40000 });
+
+    it('Esc stops a run', async () => {
+      const w = await open();
+      for (const n of ['a.png', 'b.png', 'c.png']) await w.WMItems.add(await picture(n));
+      w.WMApp.refresh();
+      const real = w.SlopWatermark.apply;
+      let gate = null;
+      w.SlopWatermark.apply = async (file, spec, o) => { if (!gate) await new Promise((r) => { gate = r; }); return real(file, spec, o); };
+      try {
+        w.WMApp.applyAll();
+        await waitFor(() => gate, { timeout: 20000 });
+        key('Escape');
+        gate();
+        await waitFor(() => !w.WMApp.busy(), { timeout: 20000 });
+        expect(w.WMItems.outCount() < 3).toBe(true);
+      } finally { w.SlopWatermark.apply = real; }
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Watermark undo' });
+  </script>
+</body>
+</html>

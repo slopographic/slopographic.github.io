@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Translate: text, the glossary, subtitles that keep their times, Line by line, Swap and undo, at 1280 and 390 px</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- Covers: translate/index.html, translate/css/translate.css, translate/css/panes.css, translate/i18n/index.js, translate/i18n/en/app.js, translate/i18n/en/panel.js, translate/i18n/sv/app.js, translate/i18n/sv/panel.js -->
+  <!-- Covers: translate/js/util.js, translate/js/state.js, translate/js/samples.js, translate/js/view.js, translate/js/lines.js, translate/js/engine-ui.js, translate/js/panel.js, translate/js/files.js, translate/js/translate.js, translate/js/main.js, translate/js/commands.js -->
+  <!-- Covers: translate/js/engines/builtin.js, translate/js/engines/model.js, translate/js/engines/engines.js -->
+  <script src="../harness.js"></script>
+  <script>
+  // The browser's translator and the on-device model are downloads the tests do not make: the page's engine is swapped for a
+  // fake one (SlopTranslate.engines.use) that answers "[sv] text", keeping the marks (⟦0⟧) it is given.
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let W, D, sent = [];
+  const $ = (id) => D.getElementById(id);
+  const fake = { id: 'fake', kind: 'test', batch: 3, translate: async (texts, o) => { sent.push(texts.slice()); await sleep(5); return texts.map((s) => '[' + o.to + '] ' + s); } };
+  async function boot(width = 1280, height = 860) {
+    const old = document.querySelector('iframe'), f = document.createElement('iframe');
+    f.style.cssText = `width:${width}px;height:${height}px`;
+    if (old) old.replaceWith(f); else document.body.append(f);
+    f.src = '../../translate/index.html';
+    await waitFor(() => f.contentDocument && f.contentDocument.body && f.contentDocument.body.classList.contains('ready') && f.contentDocument.querySelector('#tl-bar .sab-btn') && f.contentDocument.getElementById('tl-run'), { timeout: 30000 });
+    W = f.contentWindow; D = f.contentDocument;
+    W.SlopTranslate.engines.use(fake);
+    sent = [];
+    return f;
+  }
+  const type = (id, v) => { const n = $(id); n.value = v; n.dispatchEvent(new W.Event('input', { bubbles: true })); };
+  const pick = (id, v) => { const n = $(id); n.value = v; n.dispatchEvent(new W.Event('change', { bubbles: true })); };
+  const idle = async () => { await W.SlopTranslate.go.idle(); await waitFor(() => !W.SlopTranslate.state.busy); };
+
+  describe('Slop Translate', () => {
+    it('opens empty: the examples and the privacy line; Open in the header; Translate at the panel\'s foot, off until there is text', async () => {
+      try { localStorage.removeItem('slop-translate.settings'); } catch (e) { /* storage blocked */ }
+      await boot();
+      expect($('tl-empty').hidden).toBe(false);
+      expect(D.querySelectorAll('#tl-empty [data-sample]').length).toBe(3);
+      expect($('tl-empty').textContent).toContain('Nothing you type or open is uploaded.');
+      expect(D.querySelector('#tl-bar .sab-btn[data-id="open"]')).toBeTruthy();
+      const run = $('tl-run');
+      expect(run.closest('.sf-p-foot')).toBeTruthy();
+      expect(run.disabled).toBe(true);
+      expect($('tl-panel').getBoundingClientRect().left).toBeGreaterThanOrEqual($('tl-work').getBoundingClientRect().right - 1);
+      expect($('tl-from').value).toBe('auto');
+      expect([...$('tl-to').options].some((o) => o.value === 'sv' && o.textContent === 'Swedish')).toBe(true);
+      expect(W.SlopCmd.bindings('translate.run').join()).toMatch(/Enter/);
+    }, { timeout: 40000 });
+
+    it('typed text: the language is detected and the translation comes as you type; Translate runs it again from the cache', async () => {
+      pick('tl-to', 'sv');
+      type('tl-src', 'The meeting is on Monday and you can bring the notes with you.\n\n- Bring the <b>plan</b> too.');
+      await waitFor(() => $('tl-out').value.includes('[sv]'), { timeout: 8000 });
+      await idle();
+      expect($('tl-out').value).toBe('[sv] The meeting is on Monday and you can bring the notes with you.\n\n- [sv] Bring the <b>plan</b> too.');
+      expect(sent[0][1]).toBe('Bring the ⟦0⟧plan⟦1⟧ too.');
+      expect($('tl-detected').hidden).toBe(false);
+      expect($('tl-detected').textContent).toBe('Detected: English');
+      expect($('tl-state').textContent).toBe('English → Swedish, translated on this device');
+      expect($('tl-src-count').textContent).toBe('Characters: 92 · Words: 17');   // the <b> tags are not words
+      sent = [];
+      $('tl-run').click();
+      await idle();
+      expect(sent.length).toBe(0);   // every line came from the cache
+      expect($('tl-out').value).toContain('[sv] Bring the <b>plan</b> too.');
+    }, { timeout: 30000 });
+
+    it('the glossary keeps a name and fixes a word; the panel counts the terms', async () => {
+      $('tl-live').checked = false; $('tl-live').dispatchEvent(new W.Event('change'));
+      type('tl-gloss', 'Acme Ltd\nmeeting = möte');
+      await waitFor(() => /Glossary \(2 terms\)/.test($('tl-panel').textContent), { timeout: 4000 });
+      type('tl-src', 'Acme Ltd moved the meeting.');
+      sent = [];
+      D.getElementById('tl-src').dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, metaKey: /Mac/.test(W.navigator.platform), bubbles: true }));
+      await waitFor(() => sent.length > 0, { timeout: 4000 });
+      await idle();
+      expect(sent[0][0]).toBe('⟦0⟧ moved the ⟦1⟧.');
+      expect($('tl-out').value).toBe('[sv] Acme Ltd moved the möte.');
+    }, { timeout: 20000 });
+
+    it('a subtitle file keeps every number and time; Download names it with the language', async () => {
+      const srt = '1\n00:00:01,000 --> 00:00:03,500\nHello there.\nHow are you?\n\n2\n00:00:04,000 --> 00:00:06,000\n<i>I am fine.</i>\n\n3\n00:00:07,000 --> 00:00:09,000\n- Who is it?\n- Me.\n';
+      type('tl-gloss', '');
+      await W.SlopIntake.take([new W.File([srt], 'Film.srt', { type: 'application/x-subrip' })], { to: 'translate' });
+      await waitFor(() => $('tl-src').value === srt, { timeout: 5000 });
+      expect($('tl-file').hidden).toBe(false);
+      expect($('tl-file').textContent).toBe('Film.srt');
+      // an opened file is translated at once with an engine that is ready (here the test's)
+      await waitFor(() => $('tl-out').value.includes('[sv] Me.'), { timeout: 8000 });
+      await idle();
+      expect($('tl-out').value).toBe('1\n00:00:01,000 --> 00:00:03,500\n[sv] Hello there. How are you?\n\n2\n00:00:04,000 --> 00:00:06,000\n[sv] <i>I am fine.</i>\n\n3\n00:00:07,000 --> 00:00:09,000\n- [sv] Who is it?\n- [sv] Me.\n');
+      let got = null;
+      W.SlopUI.download = (blob, name) => { got = { blob, name }; };
+      $('tl-download').click();
+      await waitFor(() => got);
+      expect(got.name).toBe('Film.sv.srt');
+      expect(await got.blob.text()).toBe($('tl-out').value);
+      got = null;
+      W.SlopTranslate.files.both();
+      await waitFor(() => got);
+      expect(got.name).toBe('Film.en+sv.srt');
+      expect((await got.blob.text()).split('\n').slice(0, 4)).toEqual(['1', '00:00:01,000 --> 00:00:03,500', '[sv] Hello there. How are you?', 'Hello there.']);
+    }, { timeout: 30000 });
+
+    it('Line by line shows each cue beside its translation; an edit there changes the box; a right-click offers the line\'s actions', async () => {
+      D.querySelector('#tl-view [data-view="lines"]').click();
+      await waitFor(() => !$('tl-lines').hidden);
+      const rows = D.querySelectorAll('#tl-lines .tl-line');
+      expect(rows.length).toBe(4);
+      expect(rows[0].querySelector('.tl-line-n').textContent).toBe('00:00:01');
+      expect(rows[0].querySelector('.tl-line-src').textContent).toBe('Hello there. How are you?');
+      const ta = rows[1].querySelector('.tl-line-out');
+      ta.value = '<i>Jag mår bra.</i>'; ta.dispatchEvent(new W.Event('input', { bubbles: true }));
+      expect($('tl-out').value).toContain('00:00:04,000 --> 00:00:06,000\n<i>Jag mår bra.</i>\n');
+      rows[2].dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 300 }));
+      const menu = await waitFor(() => D.querySelector('.sui-menu'));
+      expect(menu.textContent).toContain('Translate this line again');
+      W.SlopUI.closeMenu();
+      D.querySelector('#tl-view [data-view="boxes"]').click();
+      expect($('tl-lines').hidden).toBe(true);
+    }, { timeout: 20000 });
+
+    it('Swap makes the translation the text and changes the languages; Undo puts both back; Clear can be undone from its toast', async () => {
+      const src = $('tl-src').value, out = $('tl-out').value;
+      $('tl-swap').click();
+      expect($('tl-src').value).toBe(out);
+      expect($('tl-out').value).toBe(src);
+      expect($('tl-from').value).toBe('sv');
+      expect($('tl-to').value).toBe('en');
+      await W.SlopTranslate.app.undo();
+      expect($('tl-src').value).toBe(src);
+      expect($('tl-to').value).toBe('sv');
+      expect($('tl-from').value).toBe('auto');
+      $('tl-clear').click();
+      expect($('tl-src').value).toBe('');
+      expect($('tl-empty').hidden).toBe(false);
+      const act = await waitFor(() => D.querySelector('.sui-toast.sui-show .sui-toast-act'));
+      act.click();
+      await waitFor(() => $('tl-src').value === src);
+      expect($('tl-out').value).toBe(out);
+    }, { timeout: 20000 });
+
+    it('errors are said in plain words: the same language, and an engine that fails', async () => {
+      pick('tl-from', 'sv');
+      $('tl-run').click();
+      await waitFor(() => !$('tl-err').hidden);
+      expect($('tl-err').textContent).toBe('The text is already in Swedish. Choose another language under To.');
+      pick('tl-from', 'en');
+      W.SlopTranslate.go.cache.clear();
+      W.SlopTranslate.engines.use({ id: 'bad', translate: async () => { throw new Error('the pack is missing'); } });
+      $('tl-run').click();
+      await waitFor(() => /pack is missing/.test($('tl-err').textContent));
+      expect($('tl-err').textContent).toBe('The translation stopped: the pack is missing');
+      W.SlopTranslate.engines.use(fake);
+      pick('tl-from', 'auto');
+    }, { timeout: 20000 });
+
+    it('an example fills the text in another language than To and translates it', async () => {
+      $('tl-clear').click();
+      D.querySelector('#tl-empty [data-sample="letter"]').click();
+      await waitFor(() => $('tl-out').value.includes('[sv] Dear Ms Lindqvist,'), { timeout: 8000 });
+      await idle();
+      expect($('tl-file').textContent).toBe('Letter.txt');
+      expect($('tl-out').value.split('\n').length).toBe($('tl-src').value.split('\n').length);
+    }, { timeout: 20000 });
+
+    it('at 390 px: the boxes stack, nothing scrolls sideways, Translate stays at the bottom and Settings opens the sheet', async () => {
+      await boot(390, 844);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      const src = $('tl-src').getBoundingClientRect(), outPane = D.querySelector('.tl-pane-out').getBoundingClientRect();
+      expect(outPane.top).toBeGreaterThanOrEqual(src.bottom);
+      const run = $('tl-run').getBoundingClientRect();
+      expect(run.bottom).toBeLessThanOrEqual(844);
+      expect(run.top).toBeGreaterThan(600);
+      D.querySelector('.sf-foot-more').click();
+      await waitFor(() => $('tl-panel').classList.contains('ssh-on'));
+      await sleep(300);
+      expect($('tl-gloss').getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Translate' });
+  </script>
+</body>
+</html>

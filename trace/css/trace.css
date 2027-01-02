@@ -1,0 +1,52 @@
+/* Slop Trace: the page, the header and the panel's controls. Colours come from the --sl-* tokens that
+   shared/theme/theme.js sets on every page for every theme, light and dark (with fallbacks). The two columns and the
+   phone's sheet are shared/frame/frame.css; the view and the stage: stage.css. Everything a finger touches is 44 px. */
+:root {
+  --tr-bg: var(--sl-background, #161616); --tr-panel: var(--sl-surface, #1f1f1f); --tr-line: var(--sl-border, #333);
+  --tr-fg: var(--sl-text, #ececec); --tr-dim: var(--sl-muted, color-mix(in srgb, var(--tr-fg) 70%, var(--tr-bg)));
+  --tr-accent: var(--sl-accent, #d4ff3a); --tr-radius: 10px; --tr-stage: color-mix(in srgb, var(--tr-bg) 82%, #000);
+  --tr-danger: var(--sl-danger, #e5484d);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--tr-bg); color: var(--tr-fg); font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  display: flex; flex-direction: column; overflow: hidden; }
+h1, p { margin: 0; }
+.tr-bar { position: sticky; top: 0; z-index: 5; background: var(--tr-panel); border-bottom: 1px solid var(--tr-line); padding: 0 16px;
+  --slop-hbtn-h: 36px; --slop-hbtn-radius: 8px; --slop-hbtn-bg: var(--tr-panel); --slop-hbtn-line: var(--tr-line); --slop-hbtn-fs: 13px; }
+.tr-bar .brand { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--tr-accent); text-decoration: none; }
+.tr-main { flex: 1 1 auto; min-height: 0; }
+
+/* the panel's controls */
+.tr-seg { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.tr-seg .sui-btn { min-height: 40px; }
+.tr-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.tr-check { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.tr-check input { width: 18px; height: 18px; accent-color: var(--tr-accent); }
+.tr-val { color: var(--tr-dim); font-variant-numeric: tabular-nums; font-weight: 400; }
+.tr-panel input[type=text], .tr-panel select { font: inherit; width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--tr-line);
+  background: var(--tr-bg); color: var(--tr-fg); min-height: 36px; }
+.tr-panel input[type=range] { width: 100%; accent-color: var(--tr-accent); }
+.tr-panel input[type=color] { width: 100%; height: 36px; padding: 2px; border-radius: 8px; border: 1px solid var(--tr-line); background: var(--tr-bg); cursor: pointer; }
+.tr-panel :focus-visible { outline: 2px solid var(--tr-accent); outline-offset: 2px; }
+
+/* the colours found */
+.tr-palette { display: flex; flex-direction: column; gap: 6px; }
+.tr-colors { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tr-color { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 8px;
+  border: 1px solid var(--tr-line); border-radius: 8px; background: var(--tr-bg); color: var(--tr-fg); font: inherit; text-align: start; cursor: pointer; }
+.tr-color:hover { border-color: color-mix(in srgb, var(--tr-accent) 50%, var(--tr-line)); }
+.tr-color[aria-pressed="false"] { opacity: .62; }
+.tr-color[aria-pressed="false"] .tr-chip { background-image: linear-gradient(135deg, transparent 45%, var(--tr-danger) 45%, var(--tr-danger) 55%, transparent 55%) !important; }
+.tr-chip { width: 28px; height: 28px; border-radius: 6px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tr-fg) 25%, transparent); }
+.tr-color-name { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-color-share { color: var(--tr-dim); font-variant-numeric: tabular-nums; font-size: 12px; }
+
+@media (pointer: coarse) {
+  .tr-panel input[type=text], .tr-panel select, .tr-seg .sui-btn, .tr-check, .tr-color, .tr-panel input[type=color] { min-height: 44px; }
+  .tr-panel input[type=range] { height: 44px; }
+}
+@media (max-width: 860px) {
+  .tr-bar { padding: 0 8px; }
+}

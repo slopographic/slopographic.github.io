@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SlopDocTabs: close guards, overflow menu, input methods and failed saves</title>
+  <link rel="stylesheet" href="../../shared/slopui.css">
+  <link rel="stylesheet" href="../../shared/doctabs/doctabs.css">
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui, sans-serif; } #strip { margin: 16px; } </style>
+</head>
+<body>
+  <div id="strip"></div>
+  <script src="../harness.js"></script>
+  <script src="../../shared/profile/profile.js"></script>
+  <script src="../../shared/i18n/i18n.js"></script>
+  <script src="../../shared/slopui.js"></script>
+  <script src="../../shared/storage/classify.js"></script>
+  <script src="../../shared/storage/storage.js"></script>
+  <script src="../../shared/storage/clear.js"></script>
+  <script src="../../shared/storage/ui.js"></script>
+  <script src="../../shared/doctabs/tabs.js"></script>
+  <script src="../../shared/doctabs/menu.js"></script>
+  <script src="../../shared/doctabs/session.js"></script>
+  <script>
+  // Covers: shared/doctabs/tabs.js, shared/doctabs/session.js, shared/doctabs/doctabs.css, shared/slopui.js
+  (function () {
+    'use strict';
+    const { describe, it, expect, beforeEach, afterEach, waitFor, sleep } = SlopTest;
+
+    /* A fake app (the adapter is the whole contract, see shared/doctabs/HANDOFF.md). */
+    let APP = 'guards', host = null, api = null, notes = [];
+    const adapter = () => ({
+      newDoc() { return { title: 'Untitled ' + (++adapter.n), text: '', edited: false }; },
+      serialize: (doc) => ({ title: doc.title, text: doc.text, edited: doc.edited }),
+      restore: (s) => ({ title: s.title, text: s.text, edited: s.edited }),
+      title: (doc) => doc.title,
+      dirty: (doc) => doc.edited,
+      activate() {}, deactivate() {},
+      saved: (doc) => { doc.edited = false; },
+    });
+    adapter.n = 0;
+    const doc = (title, edited = false) => ({ title, text: 'text of ' + title, edited });
+    /** A fresh strip; opts.confirm replaces the SlopUI question. */
+    function strip(width = 640, opts = {}) {
+      if (api) api.destroy();
+      host = document.getElementById('strip');
+      host.replaceChildren();
+      host.style.width = width + 'px';
+      notes = [];
+      api = SlopDocTabs.mount(host, adapter(), Object.assign({ appId: APP, toast() {} }, opts));
+      return api;
+    }
+    const press = (key, mods = {}) => document.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, mods)));
+    const keyOn = (el, key, init = {}) => el.dispatchEvent(new KeyboardEvent('keydown', Object.assign({ key, bubbles: true, cancelable: true }, init)));
+    const titles = () => api.tabs().map((t) => t.title);
+    const dialogs = () => [...document.querySelectorAll('.sui-back:not(.sui-out) .sui-dlg')];
+    const closeDialogs = async () => { document.querySelectorAll('.sui-back:not(.sui-out) .sui-x').forEach((b) => b.click()); await waitFor(() => !dialogs().length); };
+
+    describe('the strip keys a browser tab lets through', () => {
+      beforeEach(() => { APP = 'keys-' + Math.random().toString(36).slice(2, 8); });
+      afterEach(() => { if (api) api.destroy(); api = null; });
+      const tick = () => sleep(0);
+      it('in a browser tab the strip says and takes Alt+W, Alt+T and Alt+PageDown/PageUp (the browser keeps Ctrl+W, Ctrl+T, Ctrl+Tab)', async () => {
+        strip(); api.openDoc(doc('A')); api.openDoc(doc('B'));
+        const mac = /Mac|iPhone|iPad/.test(navigator.platform || '');
+        expect(host.querySelector('.sl-doctabs-new').title).toBe('New document (' + (mac ? '⌥T' : 'Alt+T') + ')');
+        expect(host.querySelector('.sl-doctab.active .sl-doctab-x').title).toBe('Close (' + (mac ? '⌥W' : 'Alt+W') + ')');
+        expect(SlopDocTabs.keyOf('W')).toBe('Alt+W');
+        press('PageUp', { altKey: true });
+        expect(api.current().title).toBe('A');
+        press('PageDown', { altKey: true });
+        expect(api.current().title).toBe('B');
+        press('†', { altKey: true, code: 'KeyT' });   // Option+T on a Mac: the key's place counts, not the character
+        expect(api.tabs().length).toBe(3);
+        press('w', { altKey: true, code: 'KeyW' });
+        await tick();
+        expect(api.tabs().length).toBe(2);
+        press('w', { altKey: true, ctrlKey: true, code: 'KeyW' });   // AltGr (Ctrl+Alt) types a character: never a tab key
+        await tick();
+        expect(api.tabs().length).toBe(2);
+      });
+
+    });
+
+    describe('closing a tab that asks first', () => {
+      beforeEach(() => { APP = 'close-' + Math.random().toString(36).slice(2, 8); });
+      afterEach(async () => { await closeDialogs(); if (api) api.destroy(); api = null; });
+
+      it('a second Close of the asking tab waits for the same answer and closes no other tab', async () => {
+        let answer = null, asked = 0;
+        strip(640, { confirm: () => { asked++; return new Promise((r) => { answer = r; }); } });
+        api.openDoc(doc('A', true)); api.openDoc(doc('B', true));
+        press('w', { ctrlKey: true }); press('w', { ctrlKey: true });
+        const again = api.close();
+        expect(asked).toBe(1);
+        answer(true);
+        expect(await again).toBe(true);
+        await sleep(0);
+        expect(titles()).toEqual(['A']);
+      });
+
+      it('while the question is open, Ctrl+W, Ctrl+T and Ctrl+Tab wait; Close then closes only that tab', async () => {
+        strip();
+        api.openDoc(doc('A', true)); api.openDoc(doc('B', true));
+        press('w', { ctrlKey: true });
+        await waitFor(() => dialogs().length === 1);
+        press('w', { ctrlKey: true }); press('t', { ctrlKey: true }); press('Tab', { ctrlKey: true });
+        await sleep(20);
+        expect(dialogs().length).toBe(1);
+        expect(titles()).toEqual(['A', 'B']);
+        expect(api.current().title).toBe('B');
+        [...dialogs()[0].querySelectorAll('.sui-foot button')].find((b) => b.classList.contains('sui-primary')).click();
+        await waitFor(() => api.tabs().length === 1);
+        expect(titles()).toEqual(['A']);
+      });
+    });
+
+    describe('the overflow menu (a SlopUI menu)', () => {
+      beforeEach(() => { APP = 'menu-' + Math.random().toString(36).slice(2, 8); strip(260); for (const n of ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight']) api.openDoc(doc(n, n === 'Three')); });
+      afterEach(() => { SlopUI.closeMenu(); if (api) api.destroy(); api = null; });
+      const menu = () => document.querySelector('.sui-menu');
+      const rows = () => [...menu().querySelectorAll('.sui-row')];
+
+      it('lists every tab, marks the active one and the unsaved one; a click switches', () => {
+        expect(api.overflowVisible()).toBe(true);
+        host.querySelector('.sl-doctabs-more').click();
+        expect(rows().length).toBe(8);
+        expect(rows().map((r) => r.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false', 'false', 'false', 'false', 'false', 'true']);
+        expect(rows()[2].textContent).toContain('●');
+        rows()[1].click();
+        expect(menu()).toBe(null);
+        expect(api.current().title).toBe('Two');
+      });
+
+      it('opens with focus on its first row; the arrows move; Escape closes it and focus goes back to ⋯', () => {
+        const more = host.querySelector('.sl-doctabs-more');
+        more.click();
+        expect(document.activeElement).toBe(rows()[0]);
+        keyOn(document.activeElement, 'ArrowDown');
+        expect(document.activeElement).toBe(rows()[1]);
+        keyOn(document.activeElement, 'ArrowUp'); keyOn(document.activeElement, 'ArrowUp');
+        expect(document.activeElement).toBe(rows()[7]);
+        keyOn(document.activeElement, 'Escape');
+        expect(menu()).toBe(null);
+        expect(document.activeElement).toBe(more);
+      });
+    });
+
+    describe('renaming with an input method', () => {
+      beforeEach(() => { APP = 'ime-' + Math.random().toString(36).slice(2, 8); strip(); });
+      afterEach(() => { if (api) api.destroy(); api = null; });
+
+      it('the Enter that picks a word (Japanese, Chinese) keeps the name open; the next Enter saves it', () => {
+        const A = doc('Alpha'); api.openDoc(A);
+        api.rename(A);
+        const input = () => host.querySelector('input.sl-doctab-edit');
+        input().value = 'しんしい'; input().dispatchEvent(new Event('input'));
+        keyOn(input(), 'Enter', { isComposing: true });
+        keyOn(input(), 'Enter', { keyCode: 229 });
+        expect(!!input()).toBe(true);
+        input().value = '新しい'; input().dispatchEvent(new Event('input'));
+        keyOn(input(), 'Enter');
+        expect(input()).toBe(null);
+        expect(api.nameOf(A)).toBe('新しい');
+      });
+    });
+
+    describe('a save of the tabs that fails', () => {
+      const realPut = IDBObjectStore.prototype.put;
+      const failPut = (name) => { IDBObjectStore.prototype.put = function () { throw new DOMException('refused for the test', name); }; };
+      const storeKey = () => 'slop.doctabs.' + APP + '.v1';
+      const listed = () => { try { return JSON.parse(localStorage.getItem(storeKey())).data.tabs.map((t) => t.title); } catch (e) { return []; } };
+      let sess = null;
+      beforeEach(async () => {
+        APP = 'fail-' + Math.random().toString(36).slice(2, 8);
+        localStorage.removeItem(storeKey());
+        strip();
+        sess = SlopDocTabs.session(APP, api, { notice: (m) => notes.push(m) });
+        await sess.restore();
+        expect(await sess.flush()).toBe(true);
+      });
+      afterEach(async () => { IDBObjectStore.prototype.put = realPut; await closeDialogs(); await sess.clear(); if (api) api.destroy(); api = null; });
+
+      it('a full disk opens the storage dialog, keeps the edit pending and writes it on the next flush', async () => {
+        const B = doc('Big', true); api.openDoc(B);
+        failPut('QuotaExceededError');
+        expect(await sess.flush()).toBe(false);
+        IDBObjectStore.prototype.put = realPut;
+        await waitFor(() => dialogs().length === 1);
+        expect(dialogs()[0].textContent).toContain('your open tabs');
+        expect(listed()).not.toContain('Big');   // the index names a tab only once its content is stored
+        expect(await sess.flush()).toBe(true);   // nothing new changed: the failed edit was still pending
+        expect(listed()).toContain('Big');
+      });
+
+      it('any other failure (a value that cannot be stored) tells the person once, and is retried', async () => {
+        api.openDoc(doc('Odd', true));
+        failPut('DataCloneError');
+        expect(await sess.flush()).toBe(false);
+        api.changed(api.current());
+        expect(await sess.flush()).toBe(false);
+        expect(notes.length).toBe(1);
+        expect(dialogs().length).toBe(0);
+        IDBObjectStore.prototype.put = realPut;
+        expect(await sess.flush()).toBe(true);
+        expect(listed()).toContain('Odd');
+      });
+
+      it('a failed write is tried again by itself, a little later each time, with no new edit', async () => {
+        await sess.clear();
+        sess = SlopDocTabs.session(APP, api, { notice: (m) => notes.push(m), retry: 40 });
+        api.openDoc(doc('Later', true));
+        let puts = 0;
+        IDBObjectStore.prototype.put = function () { puts++; throw new DOMException('refused for the test', 'UnknownError'); };
+        expect(await sess.flush()).toBe(false);
+        await waitFor(() => puts >= 2, { timeout: 4000 });   // the first retry (after 40 ms) failed too
+        IDBObjectStore.prototype.put = realPut;
+        await waitFor(() => listed().includes('Later'), { timeout: 4000 });   // a later one (80, 160 or 320 ms) wrote it
+        expect(notes.length).toBe(1);
+      });
+    });
+  })();
+  </script>
+  <script>SlopTest.run({ name: 'SlopDocTabs: close guards, overflow menu, input methods, failed saves' });</script>
+</body>
+</html>

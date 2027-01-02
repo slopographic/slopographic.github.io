@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>File convert: the file list's right-click menu and keys (Delete, Ctrl+A, Ctrl+Enter)</title>
+  <style>body { margin: 0; } iframe { width: 1280px; height: 900px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script>try { localStorage.setItem('slop-firstrun:convert', '1'); localStorage.setItem('slop-consent', JSON.stringify({ v: 1, ads: false, analytics: false, t: Date.now() })); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script type="module">
+  // Covers: convert/js/ui/list-keys.js, convert/js/ui/tool.js, shared/ctxmenu.js
+  const { describe, it, expect, waitFor } = SlopTest;
+  let F, W, D, T;
+  const $ = (s) => D.querySelector(s);
+  const $$ = (s) => [...D.querySelectorAll(s)];
+  const row = (name) => $$('li.cv-file').find((li) => li.querySelector('.cv-file-name').textContent === name);
+  const names = () => T.items.map((i) => i.name);
+  const key = (el, k, more = {}) => el.dispatchEvent(new W.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more }));
+  const MOD = () => (/Mac|iPhone|iPad/.test(W.navigator.platform) ? { metaKey: true } : { ctrlKey: true });   // Mod in SlopCmd
+  const csv = (name) => new W.File(['Name,Price\nGoo,4\n'], name, { type: 'text/csv' });
+  /** A right-click on a card: the shared menu's rows, by label. */
+  function rightClick(name) {
+    const r = row(name).querySelector('.cv-file-name').getBoundingClientRect();
+    row(name).querySelector('.cv-file-name').dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 4, clientY: r.top + 4, detail: 1 }));
+    return Object.fromEntries([...D.querySelectorAll('.sui-menu .sui-row')].map((b) => [b.querySelector('.sui-lbl').textContent, b]));
+  }
+
+  describe('the file list has a right-click menu and keys', () => {
+    it('a right-click on a card offers Convert to…, Convert, Options, Remove and Select all; Remove takes that file', async () => {
+      F = document.createElement('iframe'); F.src = '../../convert/index.html'; document.body.append(F);
+      await waitFor(() => F.contentWindow && F.contentWindow.document.querySelector('[data-convert-root]') && F.contentWindow.document.querySelector('[data-convert-root]').convertTool, { timeout: 30000 });
+      W = F.contentWindow; D = W.document; T = $('[data-convert-root]').convertTool;
+      if (W.SlopBanner && W.SlopBanner.remove) W.SlopBanner.remove();
+      await T.addFiles([csv('a.csv'), csv('b.csv'), csv('c.csv')]);
+      const rows = rightClick('b.csv');
+      expect(Object.keys(rows)).toEqual(['Convert to…', 'Convert', 'Options', 'Remove', 'Select all']);
+      expect(rows.Convert.disabled).toBe(false);
+      rows['Convert to…'].click();
+      await waitFor(() => $('.smb-menu'));
+      expect($('.smb-menu').getAttribute('aria-label')).toBe('Convert b.csv to');
+      key($('.smb-menu'), 'Escape');
+      rightClick('b.csv').Remove.click();
+      expect(names()).toEqual(['a.csv', 'c.csv']);
+    }, { timeout: 40000 });
+    it('on a selected card the menu acts on the selection; Select all selects every file', async () => {
+      rightClick('a.csv')['Select all'].click();
+      expect(T.selected().length).toBe(2);
+      rightClick('c.csv').Remove.click();
+      expect(names()).toEqual([]);
+    });
+    it('Ctrl+A in the list selects every file, Delete removes the selected ones, and Ctrl+K lists them', async () => {
+      await T.addFiles([csv('d.csv'), csv('e.csv')]);
+      const box = row('d.csv').querySelector('.cv-file-check');
+      box.focus();
+      key(box, 'a', MOD());
+      expect(T.selected().map((i) => i.name)).toEqual(['d.csv', 'e.csv']);
+      const ids = W.SlopCmd.list().map((c) => c.id);
+      expect(['convert.removeSelected', 'convert.selectAll', 'convert.run'].every((id) => ids.includes(id))).toBe(true);
+      key(D.activeElement || D.body, 'Delete');
+      expect(names()).toEqual([]);
+    });
+    it('Ctrl+Enter converts the files', async () => {
+      await T.addFiles([csv('f.csv')]);
+      row('f.csv').querySelector('.cv-file-check').focus();
+      key(D.activeElement, 'Enter', MOD());
+      await waitFor(() => T.outputs.length === 1, { timeout: 20000 });
+      expect(T.outputs[0].name).toBe('f.json');
+    }, { timeout: 30000 });
+  });
+  SlopTest.run({ name: 'File convert: list menu and keys' });
+  </script>
+</body>
+</html>

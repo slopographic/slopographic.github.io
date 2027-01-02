@@ -1,0 +1,26 @@
+/* Slop Stems: the mixer, one row per stem (js/mixer-ui.js): the colour and name, the stem's own small waveform, Solo, Mute,
+   the volume and the ⋯ menu. A stem that is not heard (muted, or another is soloed) fades. On a phone the row wraps: the
+   name and the waveform above, the buttons and the volume below. Colours: the --st-* tokens of stems.css. */
+.st-mixer { display: grid; gap: 8px; }
+.st-mixer.st-busy { opacity: .7; }
+.st-row { --c: var(--st-original); display: grid; grid-template-columns: minmax(120px, 170px) minmax(80px, 1fr) auto; align-items: center; gap: 10px;
+  padding: 8px 10px; border: 1px solid var(--st-line); border-left: 4px solid var(--c); border-radius: var(--st-radius); background: var(--st-panel); }
+.st-row-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; min-width: 0; overflow-wrap: anywhere; }
+.st-swatch { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
+.st-row-wave { width: 100%; height: 34px; display: block; }
+.st-row-ctl { display: inline-flex; align-items: center; gap: 6px; }
+.st-sm { min-width: 34px; min-height: 34px; padding: 0 8px; font-weight: 700; }
+.st-solo[aria-pressed="true"], .st-mute[aria-pressed="true"] { background: var(--st-fg); color: var(--st-bg); border-color: var(--st-fg); }
+.st-solo[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--st-accent); }
+.st-vol { width: 110px; accent-color: var(--c); }
+.st-vol-out { width: 4.2em; text-align: end; font: 500 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--st-dim); }
+.st-more { font-size: 18px; line-height: 1; }
+.st-row.st-silent .st-row-wave, .st-row.st-silent .st-swatch { opacity: .35; }
+.st-row.st-silent { border-left-style: dashed; }
+
+@media (pointer: coarse) { .st-sm { min-width: 44px; min-height: 44px; } .st-vol { height: 44px; } }
+@media (max-width: 640px) {
+  .st-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); row-gap: 6px; }
+  .st-row-ctl { grid-column: 1 / -1; justify-content: space-between; }
+  .st-vol { flex: 1 1 auto; width: auto; min-width: 60px; }
+}

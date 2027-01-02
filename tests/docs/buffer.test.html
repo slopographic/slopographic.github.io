@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Docs: the shared buffer, and what a screen reader hears</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1100px; height: 720px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  /* Covers: docs/js/ui/buffer.js, docs/js/ui/input.js, docs/js/ui/announce.js, docs/js/ui/clip-html.js
+   * Ctrl+V takes the shared buffer (SlopBuffer, kept across reloads) only while the system clipboard holds no other text,
+   * and a formatted buffer paste is one edit: one Ctrl+Z takes all of it away. Caret moves, selections and format toggles
+   * are written to the #live region for screen readers. Ctrl+C, Ctrl+X and Ctrl+V carry headings, lists and marks as
+   * text/html, inside a document and from other apps; Ctrl+Shift+V pastes plain text. */
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const f = document.getElementById('app');
+  let W;
+  const text = () => W.SlopDocs.doc.blocks.map((b) => W.SlopDocEngine.M.paraText(b)).join('\n');
+  /** A paste on the hidden input, with the given system clipboard text (null: an event with no text at all). */
+  function paste(plain) {
+    const dt = new W.DataTransfer();
+    if (plain != null) dt.setData('text/plain', plain);
+    W.document.getElementById('ime').dispatchEvent(new W.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt }));
+  }
+  const HTML = '<p><b>One</b> a</p><p><i>Two</i> b</p><p>Three <b>c</b></p>';
+  const PLAIN = 'One a\nTwo b\nThree c';
+  /** A buffer item from earlier (as after a reload: newer than any copy made on this page). */
+  const putItem = () => W.SlopBuffer.put({ kind: 'text', formats: { 'text/html': HTML, 'text/plain': PLAIN }, source: 'docs' }, { system: false });
+  /** An empty document in a new tab, with the caret in it. */
+  function blank() { W.document.querySelector('.sl-doctabs-new').click(); expect(text()).toBe(''); }
+
+  describe('Slop Docs: paste and the shared buffer', () => {
+    it('boots', async () => {
+      localStorage.removeItem('slop.doctabs.docs.v1');
+      f.src = '../../docs/';
+      await waitFor(() => f.contentWindow && f.contentWindow.SlopDocs && f.contentWindow.SlopDocs.ready && f.contentWindow.document.querySelector('#pages .page'), { timeout: 30000 });
+      W = f.contentWindow;
+      await waitFor(() => W.SlopBuffer && W.SlopDocs.A.pasteBuffer);
+    }, { timeout: 40000 });
+    it('text copied in another app since the buffer item wins over it', async () => {
+      await putItem();
+      blank();
+      paste('A sentence from another site');
+      expect(text()).toBe('A sentence from another site');
+    });
+    it('the buffer item pastes while the clipboard still holds its own copy, as one undo step', async () => {
+      await putItem();
+      blank();
+      paste(PLAIN.replace(/\n/g, '\r\n'));   // the system clipboard's line breaks may differ
+      expect(text()).toBe(PLAIN);
+      const runs = W.SlopDocs.doc.blocks[0].runs;
+      expect(runs.some((r) => r.b && r.text === 'One')).toBe(true);
+      W.SlopDocs.undo();
+      expect(text()).toBe('');
+    });
+    it('an empty clipboard pastes the buffer item', async () => {
+      await putItem();
+      blank();
+      paste(null);
+      expect(text()).toBe(PLAIN);
+    });
+  });
+  describe('Slop Docs: copy and paste keep the formatting', () => {
+    const ime = () => W.document.getElementById('ime');
+    const clip = (type, dt) => ime().dispatchEvent(new W.ClipboardEvent(type, { bubbles: true, cancelable: true, clipboardData: dt }));
+    const P = (text, style, marks, props) => W.SlopDocEngine.M.para(text, style, props, marks);
+    const blocks = () => W.SlopDocs.doc.blocks;
+    it('Ctrl+C writes headings, lists and marks as HTML, and Ctrl+V lower down brings them back', async () => {
+      blank();
+      W.SlopDocs.A.toggleList('bul');   // the document gets its bullet list definition
+      const S = W.SlopDocs, d = Object.assign({}, S.doc, { blocks: [P('Head', 'H1', { b: true }), P('A sentence', 'Normal', { i: true }), P('Point', 'Normal', { u: true }, { list: { id: 'bul', lvl: 0 } }), P('')] });
+      S.setDoc(d, { file: { name: 'Clip.sdoc' } });
+      S.select({ b: 0, o: 0 }, { b: 2, o: 5 });
+      const dt = new W.DataTransfer();
+      clip('copy', dt);
+      const html = dt.getData('text/html');
+      expect(html).toContain('<h1');
+      expect(html).toContain('<i>A sentence</i>');
+      expect(html).toContain('<ul><li><u>Point</u></li></ul>');
+      expect(dt.getData('text/plain')).toBe('Head\nA sentence\nPoint');
+      S.select({ b: 3, o: 0 }, { b: 3, o: 0 });
+      clip('paste', dt);
+      expect(text()).toBe('Head\nA sentence\nPoint\nHead\nA sentence\nPoint');
+      expect(blocks()[3].style).toBe('H1');
+      expect(blocks()[3].runs[0].b).toBe(true);
+      expect(blocks()[4].runs[0].i).toBe(true);
+      expect(blocks()[5].props.list.id).toBe('bul');
+      expect(blocks()[5].runs[0].u).toBe(true);
+      S.undo();
+      expect(text()).toBe('Head\nA sentence\nPoint\n');
+    });
+    it('HTML from another app (a Google Docs wrapper, a list, struck text) pastes with its formatting', async () => {
+      blank();
+      const dt = new W.DataTransfer();
+      dt.setData('text/html', '<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><h2>Plan</h2>' +
+        '<ol><li><span style="font-weight:700">First</span> step</li><li><s>Old</s></li></ol></b>');
+      dt.setData('text/plain', 'Plan\nFirst step\nOld');
+      clip('paste', dt);
+      expect(text()).toBe('Plan\nFirst step\nOld');
+      expect(blocks()[0].style).toBe('H2');
+      expect(blocks()[0].runs[0].b).not.toBe(true);
+      expect(blocks()[1].props.list.id).toBe('num');
+      expect(blocks()[1].runs.find((r) => r.text === 'First').b).toBe(true);
+      expect(blocks()[2].runs[0].s).toBe(true);
+      expect(!!W.SlopDocs.doc.lists.num).toBe(true);
+    });
+    it('Ctrl+Shift+V pastes the same clipboard as plain text', async () => {
+      blank();
+      const dt = new W.DataTransfer();
+      dt.setData('text/html', '<h1><b>Loud</b></h1>');
+      dt.setData('text/plain', 'Loud');
+      ime().dispatchEvent(new W.KeyboardEvent('keydown', { key: 'V', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      clip('paste', dt);
+      expect(text()).toBe('Loud');
+      expect(blocks()[0].style).toBe('Normal');
+      expect(blocks()[0].runs[0].b).not.toBe(true);
+    });
+  });
+  describe('Slop Docs: what a screen reader hears', () => {
+    const key = (k, o = {}) => W.document.getElementById('ime').dispatchEvent(new W.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+    const typeText = (s) => { const ime = W.document.getElementById('ime'); for (const ch of s) { ime.value = ch; ime.dispatchEvent(new W.InputEvent('input', { inputType: 'insertText', data: ch, bubbles: true })); } };
+    const heard = (want) => waitFor(() => W.document.getElementById('live').textContent.trim() === want, { timeout: 2000 });
+    it('Left says the character, Shift+Left the selection, Home the line, Bold on or off', async () => {
+      blank();
+      typeText('Hello world');
+      key('ArrowLeft');
+      await heard('d');
+      key('ArrowLeft', { ctrlKey: true });
+      await heard('world');
+      key('ArrowLeft');
+      await heard('space');
+      key('ArrowLeft', { shiftKey: true }); key('ArrowLeft', { shiftKey: true });
+      await heard('2 characters selected');
+      key('Home');
+      await heard('Hello world');
+      W.SlopDocs.A.toggle('b');
+      await heard('Bold on');
+      W.SlopDocs.A.toggle('b');
+      await heard('Bold off');
+    });
+  });
+  run({ name: 'Slop Docs: the shared buffer, and what a screen reader hears' });
+  </script>
+</body>
+</html>

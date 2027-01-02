@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slop PDF All pages on a 390 px phone</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; width: 390px; height: 844px; }</style>
+</head>
+<body>
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script src="pdf.helpers.js"></script>
+  <script src="bulk.helpers.js"></script>
+  <script>
+  /* All pages on a phone (390 × 844): the page and its bar fit the screen, the strips start an area with a tap, a finger
+     draws and moves areas (44 px hit areas on the handles), the bar's action runs it, the panel is the bottom sheet with
+     its filmstrip scrolling inside itself, and nothing scrolls the page sideways.
+     Covers: pdf/js/bulk/stage.js, pdf/js/bulk/panel.js, pdf/js/bulk/strip.js, pdf/css/bulk.css, pdf/js/bulk/bulk.js */
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let W, D;
+  const noSideways = () => {
+    const se = D.scrollingElement;
+    expect([se.scrollWidth <= W.innerWidth, W.scrollX]).toEqual([true, 0]);
+  };
+  const inside = (r) => r.left >= 0 && r.right <= 390 && r.top >= 0 && r.bottom <= 844;
+
+  describe('All pages at 390 × 844', () => {
+    it('opens over the page with its card and bar on the screen; nothing scrolls sideways', async () => {
+      W = await PT.boot();
+      D = W.document;
+      D.head.append(Object.assign(D.createElement('style'), { textContent: '* { transition: none !important; }' }));
+      PT.reset();
+      await PT.open(await BK.make([0, 1, 2, 3, 4, 5].map((n) => ({ w: 595, h: 842, text: [['Running head ' + n, 40, 800, 14], ['Body', 40, 400, 14]] }))), 'phone.pdf');
+      PT.A.openPage(PT.E.state.pages[0].id);
+      await BK.open();
+      await waitFor(() => D.querySelector('.bulk-stage.loaded'), { timeout: 20000 });
+      await sleep(200);
+      const st = D.querySelector('.bulk-stage').getBoundingClientRect(), sh = D.querySelector('.bulk-sheet').getBoundingClientRect();
+      expect(st.width > 300 && st.right <= 390 && st.left >= 0).toBe(true, 'stage ' + st.left + '..' + st.right);
+      expect(sh.left >= st.left && sh.right <= st.right).toBe(true);
+      expect(inside(D.querySelector('.bulk-empty').getBoundingClientRect())).toBe(true);
+      const bar = D.querySelector('.bulk-bar').getBoundingClientRect();
+      expect(inside(bar)).toBe(true, JSON.stringify(bar));
+      expect(bar.bottom <= st.bottom && sh.bottom <= bar.top + 1).toBe(true, 'the bar does not cover the page');
+      noSideways();
+    }, { timeout: 60000 });
+
+    it('a tap on a strip makes an area; a finger moves it; its handles have finger-sized hit areas', async () => {
+      D.querySelector('.bulk-empty .bulk-chip[data-preset="top"]').click();
+      expect(BK.rects(0).length).toBe(1);
+      const before = BK.rects(0)[0];
+      BK.drag(300, 20, 300, 80, { touch: true });
+      const now = BK.rects(0)[0];
+      expect(Math.round(now.y - before.y)).toBe(60);
+      const hd = D.querySelector('.bulk-area.on .bulk-h.h-s'), after = W.getComputedStyle(hd, '::after');
+      if (W.matchMedia('(pointer: coarse)').matches) expect(parseFloat(after.width) >= 44).toBe(true);
+      expect(hd.getBoundingClientRect().width >= 12).toBe(true);
+      noSideways();
+    }, { timeout: 30000 });
+
+    it('the bar\'s action runs on every page; the bottom sheet\'s filmstrip scrolls inside itself', async () => {
+      BK.K().setRects(PT.E.state.pages[0], [{ x: 0, y: 20, w: 595, h: 40 }]);
+      BK.K().state.verb = 'cover'; BK.K().changed();
+      const go = D.querySelector('.bulk-bar .bulk-bar-apply');
+      expect(go.textContent).toBe('Cover on 6 pages');
+      expect(inside(go.getBoundingClientRect())).toBe(true);
+      go.click();
+      await waitFor(() => BK.count('whiteout').join() === '1,1,1,1,1,1', { timeout: 20000 });
+      noSideways();
+      // the panel: the sheet opens; the strip is wider than the sheet and scrolls on its own
+      BK.K().setRects(PT.E.state.pages[0], [{ x: 0, y: 20, w: 595, h: 40 }]);
+      W.SP.app._.sheet.open();
+      await waitFor(() => D.querySelectorAll('#props .bulk-thumb').length === 6);
+      await sleep(200);
+      const strip = D.querySelector('#props .bulk-strip');
+      expect(strip.scrollWidth > strip.clientWidth).toBe(true);
+      expect(strip.getBoundingClientRect().right <= 390).toBe(true);
+      noSideways();
+    }, { timeout: 60000 });
+  });
+  SlopTest.run({ name: 'Slop PDF All pages on a phone' });
+  </script>
+</body>
+</html>

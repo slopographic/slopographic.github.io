@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Diagram in Swedish</title>
+  <!-- Covers: diagram/i18n/index.js, diagram/index.html, diagram/js/toolbar.js, diagram/js/panel.js, diagram/js/panel-sel.js, diagram/js/commands.js, diagram/js/main.js -->
+  <!-- Covers (strings): diagram/js/textmode.js diagram/js/menu.js diagram/js/keys.js diagram/js/edit.js diagram/js/io.js diagram/js/out.js diagram/js/ops.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, beforeEach, afterEach, expect, waitFor } = SlopTest;
+  const frames = [];
+  function open(lang) {
+    if (lang) localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: lang } } }));
+    const f = document.createElement('iframe');
+    f.src = '../../diagram/index.html';
+    document.body.append(f);
+    frames.push(f);
+    return waitFor(() => { try { const W = f.contentWindow; return W.DG && W.DG.main && W.document.body.classList.contains('ready') && W.document.getElementById('dg-download'); } catch (e) { return false; } }, { timeout: 30000 }).then(() => f);
+  }
+  const KEY = /(^|[\s(“"'«”])(diagram|ui|menu|shell|nav)\.[a-z0-9_]+\.?[a-zA-Z0-9_.]*[a-zA-Z0-9_]/;
+  function visible(doc) {
+    const out = [doc.body.innerText];
+    for (const el of doc.querySelectorAll('[title], [aria-label], [placeholder]')) out.push(el.getAttribute('title') || '', el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '');
+    return out.join('\n');
+  }
+
+  describe('Slop Diagram in Swedish', () => {
+    beforeEach(() => { localStorage.clear(); });
+    afterEach(() => { frames.splice(0).forEach((f) => f.remove()); localStorage.clear(); });
+
+    it('the bar, the start card, the panel, the text mode and the commands are Swedish, with no key showing', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      expect(doc.documentElement.getAttribute('lang')).toBe('sv');
+      expect(doc.getElementById('dg-empty-add').textContent).toBe('Lägg till en ruta');
+      expect(doc.querySelector('.dg-mode[data-mode="split"]').textContent).toBe('Delad');
+      expect(doc.getElementById('dg-download').textContent).toBe('Ladda ned SVG');
+      expect(doc.getElementById('dg-add-diamond').getAttribute('aria-label')).toBe('Lägg till en romb (ett beslut)');
+      doc.querySelector('.dg-ex[data-example="flow"]').click();
+      W.DG.state.select(W.DG.state.doc().nodes[1].id);
+      await new Promise((r) => setTimeout(r, 50));
+      expect(doc.querySelector('#dg-panel .sf-sec .sf-h').textContent).toBe('Ruta');
+      W.DG.state.setUi({ mode: 'split' });
+      W.DG.textmode.refresh(true);
+      const area = doc.getElementById('dg-text');
+      area.value = 'flowchart TD\nA[öppen';
+      area.dispatchEvent(new W.Event('input'));
+      W.DG.textmode.apply();
+      expect(doc.querySelector('#dg-text-errors .is-error button').textContent).toBe('Rad 2: ”[” stängs inte. Lägg till ”]” efter texten.');
+      const titles = W.SlopCmd.list().filter((c) => c.id.startsWith('diagram.') && !c.hidden).map((c) => c.title);
+      expect(titles).toContain('Städa upp layouten');
+      expect(titles).toContain('Lägg till: Romb');
+      expect(KEY.test(visible(doc))).toBe(false);
+    }, { timeout: 40000 });
+
+    it('switching to English live switches back', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      W.SlopI18n.set('en');
+      await waitFor(() => doc.getElementById('dg-empty-add').textContent === 'Add a box' && doc.querySelector('.dg-mode[data-mode="split"]').textContent === 'Split', { timeout: 20000 });
+      expect(doc.getElementById('dg-download').textContent).toBe('Download SVG');
+      expect(doc.querySelector('#dg-panel .sf-p-h').textContent).toBe('Diagram');
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Diagram in Swedish' });
+  </script>
+</body>
+</html>

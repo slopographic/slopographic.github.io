@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Watermark: a run in progress</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- While Watermark N files runs, the setup and the list are frozen, every file gets the setup the run started with,
+       and leaving the page asks first (SlopGuard) while a run goes or results are waiting. -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: watermark/js/main.js, watermark/index.html
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  const f = document.getElementById('app');
+  const W = () => f.contentWindow;
+  const q = (sel) => W().document.querySelector(sel);
+
+  async function open() {
+    localStorage.removeItem('slopwatermark.setup');
+    f.src = '../../watermark/index.html';
+    await waitFor(() => { const w = f.contentWindow; return w && w.location.pathname.endsWith('/watermark/index.html') && w.document.body && w.document.body.classList.contains('ready'); }, { timeout: 20000 });
+    await sleep(60);
+    return W();
+  }
+  async function picture(name) {
+    const c = document.createElement('canvas'); c.width = 120; c.height = 80;
+    const g = c.getContext('2d'); g.fillStyle = '#2050a0'; g.fillRect(0, 0, 120, 80);
+    return new File([await new Promise((r) => c.toBlob(r, 'image/png'))], name, { type: 'image/png' });
+  }
+
+  describe('Slop Watermark: a run in progress', () => {
+    it('the setup and the list are frozen while it runs, and every file gets the setup it started with', async () => {
+      const w = await open();
+      for (const n of ['a.png', 'b.png', 'c.png']) await w.WMItems.add(await picture(n));
+      w.WMApp.refresh();
+      const real = w.SlopWatermark.apply, seen = [];
+      let gate = null;
+      w.SlopWatermark.apply = async (file, spec, o) => {
+        seen.push(spec.layers[0].opacity);
+        if (seen.length === 2) await new Promise((r) => { gate = r; });
+        return real(file, spec, o);
+      };
+      try {
+        expect(w.SlopGuard.hasUnsaved()).toBe(false);
+        const before = w.WMSettings.spec().layers[0].opacity;
+        q('#wm-apply').click();
+        await waitFor(() => gate, { timeout: 20000 });
+        expect(q('#wm-settings-box').hasAttribute('inert')).toBe(true);
+        expect(q('#wm-list').hasAttribute('inert')).toBe(true);
+        expect(w.SlopGuard.hasUnsaved()).toBe(true);
+        const spec = w.WMSettings.spec();   // a change that still gets through (a command): the run keeps its setup
+        w.WMSettings.set(Object.assign({}, spec, { layers: spec.layers.map((L) => Object.assign({}, L, { opacity: before / 2 })) }));
+        gate();
+        await waitFor(() => !w.WMApp.busy(), { timeout: 20000 });
+        expect(seen).toEqual([before, before, before]);
+        expect(w.WMItems.outCount()).toBe(3);
+        expect(q('#wm-settings-box').hasAttribute('inert')).toBe(false);
+        expect(w.SlopGuard.hasUnsaved()).toBe(true);   // the results are not downloaded or saved yet
+        w.WMApp.clearAll();
+        expect(w.SlopGuard.hasUnsaved()).toBe(false);
+      } finally { w.SlopWatermark.apply = real; }
+    }, { timeout: 60000 });
+  });
+  SlopTest.run({ name: 'Slop Watermark run' });
+  </script>
+</body>
+</html>

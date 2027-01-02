@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shared · SlopPrint (a PDF: its preview, its paper, and a browser that cannot print one; the fields on a phone)</title>
+  <link rel="stylesheet" href="../../shared/slopui.css">
+  <script>try { localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: 'en' } } })); } catch (e) { /* private window */ }</script>
+  <script src="../harness.js"></script>
+  <script src="../../shared/profile/profile.js"></script>
+  <script src="../../shared/i18n/i18n.js"></script>
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <script src="../../shared/slopui.js"></script>
+  <script src="../../vendor/dompurify/purify.min.js"></script>
+  <script src="../../shared/sanitize/sanitize.js"></script>
+  <script src="../../shared/print/print.js"></script>
+  <script>
+  // Covers: shared/print/print.js, shared/i18n/ui/en/print.js
+  const { describe, it, beforeEach, expect, waitFor, sleep, run } = SlopTest;
+  const U = window.SlopUI, P = window.SlopPrint;
+  const dlg = () => [...document.querySelectorAll('.sui-back:not(.sui-out) .sui-dlg')].pop();
+  const btn = (label) => [...dlg().querySelectorAll('.sui-foot button')].find((b) => b.textContent === label);
+  const closeAll = async () => { for (const x of document.querySelectorAll('.sui-back:not(.sui-out) .sui-x')) x.click(); await waitFor(() => U.openDialogs === 0); await sleep(180); };
+  const viewer = (on) => Object.defineProperty(navigator, 'pdfViewerEnabled', { value: on, configurable: true });
+  const pdf = () => new File(['%PDF-1.4'], 'family-2027.pdf', { type: 'application/pdf' });
+  let saved = [], said = [];
+  U.download = (blob, name) => saved.push(name);
+  U.toast = (m) => said.push(m);
+
+  describe('A PDF in the print dialog', () => {
+    beforeEach(async () => { await closeAll(); saved = []; said = []; });
+    it('runs in the browser\'s viewer, which a sandbox would stop, and has no field that does nothing', async () => {
+      viewer(true);
+      P.open({ title: 'Family', blob: pdf(), sheet: { w: 420, h: 297 } });
+      const frame = dlg().querySelector('.sp-frame');
+      expect(frame.getAttribute('src')).toMatch(/^blob:/);
+      expect(frame.hasAttribute('sandbox')).toBe(false);
+      expect(dlg().querySelectorAll('select, input').length).toBe(0);
+      expect(dlg().querySelector('.sp-sheet').textContent).toBe('Paper A3, 420 × 297 mm, Landscape');
+      expect([...dlg().querySelectorAll('.sui-foot button')].map((b) => b.textContent)).toEqual(['Cancel', 'Save as PDF', 'Print']);
+      btn('Save as PDF').click();
+      await waitFor(() => saved.length === 1);
+      expect(saved[0]).toBe('family-2027.pdf');
+    });
+    it('shows the picture the app gives of its first page, in any browser', async () => {
+      viewer(true);
+      const picture = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      P.open({ title: 'Family', blob: pdf(), picture, sheet: { w: 234, h: 321 } });
+      expect(dlg().querySelector('.sp-pdf').firstChild).toBe(picture);
+      expect(dlg().querySelector('.sp-pdf').getAttribute('aria-label')).toBe('Print preview');
+      expect(dlg().querySelector('.sp-sheet').textContent).toBe('Paper 234 × 321 mm, Portrait');   // with crop marks: no paper's name
+    });
+    it('a browser with no viewer saves the file under its name and says what to do, instead of printing nothing', async () => {
+      viewer(false);
+      P.open({ title: 'Family', blob: pdf(), sheet: { w: 210, h: 297 } });
+      expect(dlg().querySelector('iframe')).toBe(null);
+      expect(dlg().querySelector('.sp-help').textContent).toMatch(/cannot print a PDF from here/);
+      expect([...dlg().querySelectorAll('.sui-foot button')].map((b) => b.textContent)).toEqual(['Cancel', 'Save as PDF']);
+      dlg().querySelector('.sui-primary').click();
+      await waitFor(() => saved.length === 1 && U.openDialogs === 0);
+      expect(saved[0]).toBe('family-2027.pdf');
+      expect(said.join()).toMatch(/Saved as family-2027\.pdf\. Open the file/);
+      expect(document.querySelector('.sp-print')).toBe(null);
+      viewer(true);
+    });
+    it('a phone has the fields of a page one under another, wide enough to read', async () => {
+      const f = document.createElement('iframe');
+      f.style.cssText = 'width:390px;height:700px;border:0';
+      f.srcdoc = `<!doctype html><link rel="stylesheet" href="${new URL('../../shared/slopui.css', location.href)}"><link rel="stylesheet" href="${new URL('../../shared/print/print.css', location.href)}"><div class="sui-dlg sp-dlg"><div class="sui-body"><div class="sp-grid">` +
+        '<label class="sui-field"><span class="sui-label">Orientation</span><select class="sui-input"><option>Portrait</option></select></label>'.repeat(4) + '</div></div></div>';
+      document.body.append(f);
+      await waitFor(() => f.contentDocument && f.contentDocument.styleSheets.length === 2 && f.contentDocument.querySelector('select').offsetWidth > 0);
+      const all = [...f.contentDocument.querySelectorAll('select')].map((s) => s.getBoundingClientRect());
+      expect(Math.min(...all.map((r) => r.width))).toBeGreaterThan(180);
+      expect(new Set(all.map((r) => Math.round(r.left))).size).toBe(1);
+      f.remove();
+    });
+  });
+
+  run({ name: 'SlopPrint: PDFs' });
+  </script>
+</body>
+</html>

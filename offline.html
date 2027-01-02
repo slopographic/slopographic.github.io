@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head><meta name="robots" content="noindex, nofollow">
+  <!-- Root-absolute: GitHub Pages serves this file at the missing address, and the worker serves offline.html at any uncached one -->
+  <script src="/shared/profile/profile.js" data-src="shared/profile/profile.js"></script>
+  <script src="/shared/theme/theme.js" data-src="shared/theme/theme.js"></script>
+  <script src="/shared/i18n/i18n.js" data-src="shared/i18n/i18n.js"></script>
+<script src="/shared/consent/config.js"></script>
+<script src="/shared/consent/state.js"></script>
+<script src="/shared/consent/consent-mode.js"></script>
+<script src="/shared/consent/banner.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Offline · Slopographic</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0a0a0a">
+  <link rel="icon" href="/favicon.ico" type="image/x-icon">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <style>
+    /* the chosen theme's colours (shared/theme/theme.js sets --sl-*), dark lime when it did not load */
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--sl-background, #0a0a0a); color: var(--sl-text, #f3f7e8); font: 16px/1.5 system-ui, sans-serif; text-align: center; padding: 16px; }
+    main { max-width: 34em; }
+    h1 { font-size: clamp(28px, 7vw, 48px); margin: 0 0 8px; }
+    p { color: var(--sl-text-muted, #9aa38a); }
+    a { color: var(--sl-accent, #d4ff3a); }
+  </style>
+</head>
+<body>
+  <main>
+    <h1 data-i18n="offline.title">You are offline</h1>
+    <p data-i18n="offline.text">This page was not saved on this device. Pages you opened before still work offline.</p>
+    <p><a href="/" data-i18n="notfound.home">Go to the homepage</a> · <a href="/drive/" data-i18n="offline.drive">Open Slop Drive</a></p>
+  </main>
+</body>
+</html>

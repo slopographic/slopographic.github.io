@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Inventory · the app at 390 px</title>
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const frame = document.createElement('iframe');
+  frame.style.cssText = 'width:390px;height:820px;border:0;position:fixed;left:0;top:0;background:#111';
+  frame.src = '../../inventory/index.html';
+  document.body.append(frame);
+  const win = () => frame.contentWindow;
+  const doc = () => frame.contentDocument;
+  const $ = (id) => doc().getElementById(id);
+  const ready = () => frame.contentWindow && frame.contentWindow.SlopInv && doc() && doc().getElementById('boot').hidden && doc().getElementById('pSummary').textContent !== '' && !doc().getElementById('view-products').hidden;
+  const errors = [];
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ean13 = (body12) => body12 + win().SlopData.barcode.checkDigit(body12);
+  let CODE = '', OTHER = ''; // set once the frame has loaded its shared data scripts
+  const typeCode = async (code) => {
+    const input = $('scanInput');
+    input.focus();
+    for (const ch of code) {
+      input.value += ch;
+      input.dispatchEvent(new (win().KeyboardEvent)('keydown', { key: ch, bubbles: true }));
+      await sleep(3);
+    }
+    input.dispatchEvent(new (win().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true }));
+  };
+  // the product form is the products view's right panel (a bottom sheet at this width), Create product at its foot
+  const formInputs = () => [...doc().querySelectorAll('#pFields input')];
+  const formOpen = () => !$('view-products').hidden && $('pForm').classList.contains('ssh-on');
+  // Covers: inventory/js/ui/product-form.js, inventory/js/ui/scan-view.js, inventory/js/ui/app.js
+  const resultText = () => $('scanResult').textContent;
+
+  describe('the app in a 390 px wide window', () => {
+    it('opens on an empty inventory, with no horizontal scroll', async () => {
+      await waitFor(ready, { timeout: 20000 });
+      CODE = ean13('400638133393');
+      OTHER = ean13('500000000001');
+      win().addEventListener('error', (e) => errors.push(e.message));
+      expect($('view-products').hidden).toBe(false);
+      expect($('pEmpty').hidden).toBe(false);
+      expect(doc().documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    });
+
+    it('a product added in the form appears in the list by name and SKU, with no price in the row', async () => {
+      $('pAdd').click();
+      await waitFor(formOpen);
+      expect($('pSave').closest('.sf-p-foot').parentNode).toBe($('pForm'));
+      expect(Math.round($('pSave').closest('.sf-p-foot').getBoundingClientRect().bottom)).toBe(820);
+      expect(doc().documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      const [sku, ean, name, price, tax] = formInputs();
+      sku.value = 'W-EAN-1'; ean.value = CODE; name.value = 'Washer'; price.value = '12.50'; tax.value = '20';
+      $('pSave').click();
+      await waitFor(() => $('pRows').querySelector('.sl-row'));
+      const row = $('pRows').querySelector('.sl-row');
+      expect(row.querySelector('.sl-title').textContent).toBe('Washer');
+      expect(row.querySelector('.sl-meta').textContent).toContain('W-EAN-1');
+      expect(row.querySelector('.sl-amount')).toBe(null);
+      expect($('pRows').textContent).not.toContain('$12.50');
+      expect($('pRows').textContent).not.toContain(CODE);
+      expect($('pSummary').textContent).toContain('stock value');
+    });
+
+    it('a scanner burst on the Scan tab receives one unit, and the result stays visible', async () => {
+      $('tab-scan').click();
+      await waitFor(() => !$('view-scan').hidden);
+      await typeCode(CODE);
+      await waitFor(() => resultText().includes('Received'));
+      expect(resultText()).toContain('On hand 0 → 1');
+      expect($('scanLog').querySelectorAll('li').length).toBe(1);
+    });
+
+    it('an unknown valid EAN offers to create a product, and the saved product gets the scan applied', async () => {
+      await typeCode(OTHER);
+      await waitFor(() => doc().querySelector('.res-actions .btn.primary'));
+      expect(resultText()).toContain('Not found');
+      doc().querySelector('.res-actions .btn.primary').click();
+      await waitFor(() => formOpen() && formInputs()[1].value === OTHER);
+      const [, , name, price] = formInputs();
+      name.value = 'Found item'; price.value = '3.00';
+      $('pSave').click();
+      await waitFor(() => !$('view-scan').hidden);   // saved: back on Scan
+      await waitFor(() => resultText().includes('Found item') && resultText().includes('Received'), { timeout: 20000 });
+      const found = await win().SlopData.stock.lookupBarcode(OTHER);
+      expect(found.value.ean).toBe(OTHER);
+      expect((await win().SlopData.stock.onHand(found.value.id)).value).toBe(1);
+    });
+
+    it('a sale below zero is refused in plain words', async () => {
+      $('scanAction').value = 'sell';
+      $('scanAction').dispatchEvent(new (win().Event)('change'));
+      $('scanQty').value = '5';
+      await typeCode(CODE);
+      await waitFor(() => resultText().includes('Refused'));
+      expect(resultText()).toContain('below zero');
+      expect(resultText()).toContain('only 1 on hand');
+      $('scanAction').value = 'receive';
+      $('scanQty').value = '1';
+    });
+
+    it('Undo reverses the newest receipt through a counter-movement, and leaves the others alone', async () => {
+      $('scanUndo').click();
+      await waitFor(() => $('scanLog').querySelector('.s-undone'), { timeout: 10000 });
+      const found = (await win().SlopData.stock.lookupBarcode(OTHER)).value;
+      expect((await win().SlopData.stock.onHand(found.id)).value).toBe(0);
+      const washer = (await win().SlopData.stock.lookupBarcode(CODE)).value;
+      expect((await win().SlopData.stock.onHand(washer.id)).value).toBe(1);
+    });
+
+    it('camera mode says plainly when BarcodeDetector is missing, and keyboard mode brings back the field', async () => {
+      win().BarcodeDetector = undefined;
+      $('modeCamera').click();
+      await waitFor(() => $('camMsg').textContent.includes('BarcodeDetector'));
+      expect($('cameraBox').hidden).toBe(false);
+      expect($('modeCamera').getAttribute('aria-pressed')).toBe('true');
+      $('modeKeyboard').click();
+      expect($('cameraBox').hidden).toBe(true);
+      expect($('scanInput').isConnected).toBe(true);
+    });
+
+    it('the camera stops when you leave the Scan tab or the page is hidden, and starts again on return', async () => {
+      // Covers: inventory/js/ui/scan-view.js, inventory/js/ui/app.js
+      const streams = [];
+      win().BarcodeDetector = class { static async getSupportedFormats() { return ['ean_13']; } async detect() { return []; } };
+      Object.defineProperty(win().navigator, 'mediaDevices', { configurable: true,
+        value: { getUserMedia: async () => { const s = doc().createElement('canvas').captureStream(); streams.push(s); return s; } } });
+      const live = () => streams.length && streams[streams.length - 1].getTracks()[0].readyState === 'live';
+      $('modeCamera').click();
+      await waitFor(() => live());
+      $('tab-products').click();
+      await waitFor(() => !$('view-products').hidden);
+      await waitFor(() => !live());
+      $('tab-scan').click();
+      await waitFor(() => streams.length === 2 && live());
+      Object.defineProperty(doc(), 'hidden', { configurable: true, get: () => true });
+      doc().dispatchEvent(new (win().Event)('visibilitychange'));
+      await waitFor(() => !live());
+      delete doc().hidden;
+      doc().dispatchEvent(new (win().Event)('visibilitychange'));
+      await waitFor(() => streams.length === 3 && live());
+      $('modeKeyboard').click();
+      expect(live()).toBe(false);
+    });
+
+    it('the stock tab shows the levels and the movement history of a product', async () => {
+      $('tab-stock').click();
+      await waitFor(() => !$('view-stock').hidden);
+      await waitFor(() => $('sHistory').querySelectorAll('li').length >= 2);
+      expect($('sLevels').textContent).toContain('main');
+    });
+
+    it('a count started on the Count tab shows the difference, and posting writes it', async () => {
+      $('tab-count').click();
+      await waitFor(() => !$('view-count').hidden);
+      $('cBegin').click();
+      await waitFor(() => !$('cOpen').hidden);
+      const prod = (await win().SlopData.store.list('products', { index: 'sku', value: 'W-EAN-1' })).value[0];
+      $('cPick').value = prod.id;
+      $('cQty').value = '0';
+      $('cSet').click();
+      await waitFor(() => $('cLines').textContent.includes('W-EAN-1'));
+      $('cReview').click();
+      await waitFor(() => !$('cReviewBox').hidden);
+      expect($('cDiffs').textContent).toContain('book 1');
+      $('cPost').click();
+      await waitFor(() => $('cMsg').textContent.includes('Posted'));
+      expect($('cOpen').hidden).toBe(true);
+    });
+
+    it('the reports show a stock value and the app raised no errors', async () => {
+      $('tab-reports').click();
+      await waitFor(() => !$('view-reports').hidden);
+      await waitFor(() => $('kValue').textContent !== '—');
+      expect($('kProducts').textContent).toBe('2');
+      expect(errors).toEqual([]);
+    });
+    it('follows the site theme (shared/biz/app.css): text reads on its background in every theme', async () => {
+      // Covers: inventory/css/inventory.css, shared/biz/app.css
+      for (const theme of ['light', 'dark', 'classic', 'lime']) {
+        win().SlopTheme.apply(theme);
+        const inp = win().getComputedStyle($('pSearch')), body = win().getComputedStyle(doc().body);
+        expect(SlopTest.contrast(inp.webkitTextFillColor || inp.color, inp.backgroundColor) >= 4.5).toBe(true, `${theme}: input`);
+        expect(SlopTest.contrast(body.color, body.backgroundColor) >= 4.5).toBe(true, `${theme}: page`);
+      }
+    });
+    it('stock on a placed purchase order shows on the product row and in the low-stock list', async () => {
+      // Covers: inventory/js/ui/reports.js, inventory/js/ui/products.js
+      const S = win().SlopData;
+      const p = (await S.store.list('products')).value[0];
+      await S.store.put('products', { ...p, reorderLevel: 1000 });
+      const sup = (await S.store.put('customers', { name: 'Parts Co', stage: 'customer', supplier: true })).value;
+      const po = (await S.store.put('purchases', { customerId: sup.id, date: '2026-10-20', lines: [{ productId: p.id, description: p.name, qty: 12, unitPrice: 100, taxRate: 0 }] })).value;
+      await S.store.put('purchases', { ...po, status: 'ordered' });
+      await waitFor(() => $('lowList').textContent.includes('12 on order'), { timeout: 8000 });
+      expect([...$('lowList').querySelectorAll('a.btn')].some((x) => x.getAttribute('href') === `../purchases/#reorder/${p.id}`)).toBe(true);
+      $('tab-products').click();
+      await waitFor(() => [...doc().querySelectorAll('#pRows .sl-chip.ordered')].some((c) => c.textContent === '12 on order'), { timeout: 8000 });
+    });
+    it('the product list is one Tab stop with arrow keys, and marks the product open in the form', async () => {
+      // Covers: inventory/js/ui/products.js, inventory/js/ui/product-form.js, inventory/index.html
+      const rowEls = () => [...$('pRows').querySelectorAll('.sl-row')];
+      await waitFor(() => rowEls().length >= 2);
+      expect(rowEls().filter((r) => r.tabIndex === 0)).toHaveLength(1);
+      rowEls()[0].focus();
+      rowEls()[0].dispatchEvent(new (win().KeyboardEvent)('keydown', { key: 'ArrowDown', bubbles: true }));
+      expect(doc().activeElement).toBe(rowEls()[1]);
+      const name = rowEls()[1].querySelector('.sl-title').textContent;
+      rowEls()[1].dispatchEvent(new (win().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true }));
+      await waitFor(() => formOpen() && formInputs()[2].value === name);
+      await waitFor(() => rowEls().filter((r) => r.classList.contains('is-selected')).map((r) => r.querySelector('.sl-title').textContent).join() === name);
+      $('pCancel').click();
+      await waitFor(() => !rowEls().some((r) => r.classList.contains('is-selected')));
+    });
+    it('opening a product over a new one being typed asks first: Keep editing keeps it, Discard opens the product', async () => {
+      // Covers: inventory/js/ui/product-form.js, inventory/js/ui/products.js
+      const rowEls = () => [...$('pRows').querySelectorAll('.sl-row')];
+      const dlg = () => doc().querySelector('.sui-back:not(.sui-out) .sui-dlg');
+      const press = (label) => [...dlg().querySelectorAll('.sui-foot button')].find((b) => b.textContent === label).click();
+      const state = () => `dialog: ${dlg() ? dlg().textContent : 'none'}; fields: ${formInputs().map((i) => i.value).join('|')}; title: ${$('pFormTitle').textContent}`;
+      const until = (what, pred) => waitFor(pred, { timeout: 5000 }).catch(() => { throw new Error(`${what}: ${state()}`); });
+      $('pAdd').click();
+      await until('form open', () => formOpen() && doc().activeElement === formInputs()[0]);   // focused once it is filled
+      const [sku, , name] = formInputs();
+      sku.value = 'HALF-TYPED'; sku.dispatchEvent(new (win().Event)('input', { bubbles: true }));
+      expect(win().SlopGuard.hasUnsaved()).toBe(true);
+      const other = rowEls()[0].querySelector('.sl-title').textContent;
+      rowEls()[0].dispatchEvent(new (win().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true }));
+      await until('asked on a row', () => dlg() && dlg().textContent.includes('Discard your changes?'));
+      press('Keep editing');
+      await until('kept', () => !dlg());
+      expect(formInputs()[0].value).toBe('HALF-TYPED');
+      $('pAdd').click();
+      await until('asked on Add', () => dlg());
+      press('Discard');
+      await until('discarded', () => !dlg() && formInputs()[0].value === '');
+      expect(win().SlopGuard.hasUnsaved()).toBe(false);
+      rowEls()[0].dispatchEvent(new (win().KeyboardEvent)('keydown', { key: 'Enter', bubbles: true }));
+      await until('product opened', () => formInputs()[2].value === other);
+      expect(dlg()).toBe(null);
+      expect(name.isConnected).toBe(true);
+      $('pCancel').click();
+    });
+    it('the Price list tab shows every product with its price with tax as a printable sheet; search and CSV', async () => {
+      // Covers: inventory/js/ui/prices.js, inventory/js/core/pricelist.js, inventory/index.html, shared/biz/sheet.js, shared/biz/sheet.css
+      $('tab-prices').click();
+      await waitFor(() => !$('view-prices').hidden && doc().querySelector('#plSheet .doc-sheet'));
+      const n = (await win().SlopData.store.list('products')).value.length;
+      await waitFor(() => doc().querySelectorAll('#plSheet tbody tr').length === n);
+      expect(doc().querySelector('#plSheet .sheet-title h2').textContent).toBe('Price list');
+      let got = null;
+      win().SlopUI.download = (blob, name) => { got = { blob, name }; };
+      $('plCsv').click();
+      await waitFor(() => !!got);
+      expect((await got.blob.text()).split('\r\n')[0]).toBe('SKU,Name,Unit,Price,Tax %,Price with tax');
+      const search = $('plSearch');
+      search.value = 'no-such-product-xyz'; search.dispatchEvent(new (win().Event)('input'));
+      await waitFor(() => doc().querySelector('#plSheet').textContent.includes('No product matches'));
+      expect($('plCount').textContent).toBe('0 products');
+      search.value = ''; search.dispatchEvent(new (win().Event)('input'));
+      expect(doc().documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    });
+  });
+
+  run({ name: 'Inventory · the app at 390 px' });
+  </script>
+</body>
+</html>

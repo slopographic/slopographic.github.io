@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Diagram: the text mode, the files in and out, and the commands</title>
+<style>body { margin: 0; } iframe { width: 1280px; height: 860px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script src="helpers.js"></script>
+<script>
+// Covers: diagram/index.html, diagram/css/text.css, diagram/js/state.js, diagram/js/ops.js
+// Covers: diagram/js/textmode.js, diagram/js/toolbar.js, diagram/js/panel-sel.js, diagram/js/panel.js, diagram/js/io.js, diagram/js/out.js
+// Covers: diagram/js/main.js, diagram/js/commands.js, diagram/js/ai-commands.js, diagram/i18n/index.js
+// Covers: diagram/js/core/model.js, diagram/js/core/connect.js, diagram/js/core/svg.js, diagram/js/core/pngmeta.js, diagram/js/core/sync.js
+const { describe, it, expect, waitFor, run } = SlopTest;
+const fr = document.getElementById('app');
+let W, D, S;
+const doc = () => S.doc();
+const byText = (tx) => doc().nodes.find((n) => n.text === tx);
+async function start() { ({ W, D, S } = await DT.open(fr)); }
+
+describe('Slop Diagram: the text mode', () => {
+  it('opens with the text mode ready', async () => { await start(); expect(D.getElementById('dg-textpane').hidden).toBe(true); }, { timeout: 40000 });
+  it('Split shows the Mermaid text; typing redraws and keeps the boxes already drawn; a mistake is told in plain words', async () => {
+    W.DG.ops.example('flow');
+    const start = byText('Start'), x0 = start.x;
+    D.querySelector('.dg-mode[data-mode="split"]').click();
+    const area = D.getElementById('dg-text');
+    expect(D.getElementById('dg-textpane').hidden).toBe(false);
+    expect(D.getElementById('dg-stage').hidden).toBe(false);
+    expect(area.value).toMatch(/^flowchart TD\n/);
+    expect(area.value).toContain('C{Does it work?}');
+    area.focus();
+    area.value = area.value.replace('A(Start)', 'A(Begin)') + '    F --> G[Celebrate]\n';
+    area.dispatchEvent(new W.Event('input'));
+    await waitFor(() => byText('Celebrate'), { timeout: 3000 });
+    expect(byText('Begin').x).toBe(x0);
+    expect(doc().nodes.length).toBe(7);
+    area.value = area.value + '    H[Oops --> I\n';
+    area.dispatchEvent(new W.Event('input'));
+    await waitFor(() => D.querySelector('#dg-text-errors .is-error'), { timeout: 3000 });
+    const msg = D.querySelector('#dg-text-errors .is-error button').textContent;
+    expect(msg).toMatch(/^Line \d+: “\[” is not closed\. Add “\]” after the text\.$/);
+    expect(doc().nodes.length).toBe(7);
+    expect(area.getAttribute('aria-invalid')).toBe('true');
+    D.querySelector('#dg-text-errors .is-error button').click();
+    expect(area.value.slice(area.selectionStart, area.selectionEnd)).toContain('H[Oops');
+    area.value = area.value.replace('H[Oops --> I', 'H[Oops] --> I');
+    area.dispatchEvent(new W.Event('input'));
+    await waitFor(() => doc().nodes.length === 9, { timeout: 3000 });
+    expect(D.querySelector('#dg-text-errors .is-error')).toBe(null);
+  });
+
+  it('a change on the canvas writes the text again; Text alone hides the canvas', async () => {
+    D.getElementById('dg-stage').focus();
+    S.select(byText('Celebrate').id);
+    W.DG.ops.setNodes({ shape: 'circle', fill: '#bfdbfe' });
+    const area = D.getElementById('dg-text');
+    expect(area.value).toContain('G((Celebrate))');
+    expect(area.value).toContain('style G fill:#bfdbfe');
+    D.querySelector('.dg-mode[data-mode="text"]').click();
+    expect(D.getElementById('dg-stage').hidden).toBe(true);
+    D.querySelector('.dg-mode[data-mode="diagram"]').click();
+    expect(D.getElementById('dg-textpane').hidden).toBe(true);
+  });
+});
+
+describe('Slop Diagram: files in and out, and the commands', () => {
+  let got = [];
+  it('Download gives an SVG with the diagram inside it; it opens again as the same diagram', async () => {
+    W.SlopUI.download = (blob, name) => got.push({ blob, name });
+    W.DG.ops.example('order');
+    S.commit('name', (d) => { d.title = 'Orders'; });
+    D.getElementById('dg-download').click();
+    await waitFor(() => got.length === 1);
+    expect(got[0].name).toBe('Orders.svg');
+    const svg = await got[0].blob.text();
+    expect(svg).toMatch(/^<svg xmlns/);
+    expect(svg).toContain('Check stock');
+    const before = JSON.stringify(doc().nodes.map((n) => [n.key, n.text, n.x, n.y]));
+    W.DG.ops.fresh();
+    const r = await W.SlopIntake.take([new W.File([got[0].blob], 'Orders.svg', { type: 'image/svg+xml' })], { to: 'diagram' });
+    expect(r.added.length).toBe(1);
+    expect(JSON.stringify(doc().nodes.map((n) => [n.key, n.text, n.x, n.y]))).toBe(before);
+    expect(doc().title).toBe('Orders');
+  }, { timeout: 30000 });
+
+  it('PNG at 2×, with the diagram inside it; the .json and Mermaid text open; a plain picture is refused in plain words', async () => {
+    S.setUi({ format: 'png', scale: 2 });
+    await DT.wait(20);
+    expect(D.getElementById('dg-download').textContent).toBe('Download PNG');
+    const o = await W.DG.out.build();
+    expect(o.blob.type).toBe('image/png');
+    const bytes = new Uint8Array(await o.blob.arrayBuffer());
+    expect([...bytes.slice(1, 4)].map((c) => String.fromCharCode(c)).join('')).toBe('PNG');
+    const json = W.SlopDiagram.pngmeta.read(bytes, 'slop-diagram');
+    expect(JSON.parse(json).nodes.length).toBe(doc().nodes.length);
+    const img = await createImageBitmap(o.blob), svgW = +/width="(\d+)"/.exec(W.SlopDiagram.svg.toSvg(doc()))[1];
+    expect(img.width).toBe(svgW * 2);
+    const j = await W.DG.out.build('json');
+    expect(j.name).toBe('Orders.json');
+    W.DG.ops.fresh();
+    await W.SlopIntake.take([new W.File([j.blob], 'Orders.json', { type: 'application/json' })], { to: 'diagram' });
+    expect(doc().nodes.length).toBe(8);
+    W.DG.ops.fresh();
+    await W.SlopIntake.take([new W.File(['graph LR\nA[Here] --> B[There]'], 'flow.mmd', { type: '' })], { to: 'diagram' });
+    expect(doc().nodes.map((n) => n.text)).toEqual(['Here', 'There']);
+    expect(doc().direction).toBe('LR');
+    expect(doc().title).toBe('flow');
+    const c = document.createElement('canvas'); c.width = c.height = 4;
+    const plain = await new Promise((res) => c.toBlob(res, 'image/png'));
+    W.DG.ops.fresh();
+    const bad = await W.SlopIntake.take([new W.File([plain], 'photo.png', { type: 'image/png' })], { to: 'diagram' });
+    expect(bad.skipped.length).toBe(1);
+    expect(bad.skipped[0].reason).toContain('without a diagram');
+    const broken = await W.SlopIntake.take([new W.File(['flowchart TD\nA[open'], 'x.mmd')], { to: 'diagram' });
+    expect(broken.skipped[0].reason).toContain('line 2');
+    S.setUi({ format: 'svg' });
+  }, { timeout: 30000 });
+
+  it('Open in… lists Save to Slop Drive; Save to Slop Drive keeps the file', async () => {
+    W.DG.ops.example('signin');
+    const items = W.DG.out.openInItems().map((i) => i.label);
+    expect(items.some((l) => /Slop Drive/.test(l))).toBe(true);
+    const r = await W.DG.out.saveToDrive('json');
+    const rec = await W.SlopHub.get(r.id);
+    expect(rec.name).toBe('Sign-in flow.json');
+    expect(JSON.parse(await rec.blob.text()).format).toBe('slop-diagram');
+  });
+
+  it('Ctrl+K lists the commands; the assistant draws from Mermaid, adds a box and reads the diagram', async () => {
+    const C = W.SlopCmd, titles = C.list().filter((c) => c.id.startsWith('diagram.') && !c.hidden).map((c) => c.title);
+    expect(titles).toContain('Download the diagram (in the chosen format)');
+    expect(titles).toContain('Tidy up the layout');
+    expect(C.keyFor('diagram.export')).toBeTruthy();
+    await C.prepare();
+    let r = await C.exec('diagram.ai.new-diagram', { mermaid: 'flowchart TD\nA[Idea] --> B{Good?}', title: 'Plan' });
+    expect(r.ok).toBe(true);
+    r = await C.exec('diagram.ai.add-box', { text: 'Build it', after: 'B', label: 'Yes' });
+    expect(r.ok).toBe(true);
+    r = await C.exec('diagram.ai.get-diagram', {});
+    expect(r.value.boxes.map((b) => b.text)).toEqual(['Idea', 'Good?', 'Build it']);
+    expect(r.value.mermaid).toContain('B -->|Yes| C');
+    r = await C.exec('diagram.ai.update-box', { box: 'Idea', fill: '#fef08a' });
+    expect(doc().nodes[0].fill).toBe('#fef08a');
+    const bad = await C.exec('diagram.ai.add-link', { from: 'A', to: 'Nope' });
+    expect(bad.ok).toBe(false);
+    const st = await C.state();
+    expect(st.boxes).toBe(3);
+  });
+
+  it('the diagram is kept: a reload shows the same boxes', async () => {
+    const before = JSON.stringify(doc().nodes.map((n) => [n.id, n.text]));
+    await DT.wait(400);
+    ({ W, D, S } = await DT.open(fr, { keep: true }));
+    expect(JSON.stringify(doc().nodes.map((n) => [n.id, n.text]))).toBe(before);
+    expect(D.getElementById('dg-empty').hidden).toBe(true);
+  }, { timeout: 40000 });
+});
+run({ name: 'Slop Diagram: text and files' });
+</script>
+</body>
+</html>

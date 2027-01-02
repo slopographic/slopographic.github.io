@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Font: undo across glyphs, the view through a resize, outlines copied and pasted, menus and a selection of glyphs</title>
+<style>body { margin: 0; } iframe { width: 1280px; height: 900px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script src="helpers.js"></script>
+<script>
+// Covers: fontcreator/js/state.js, fontcreator/js/editor/view.js, fontcreator/js/editor/clip.js, fontcreator/js/menus.js, fontcreator/js/grid-pick.js
+// Covers: fontcreator/js/grid.js, fontcreator/js/panel.js, fontcreator/js/commands.js, fontcreator/js/main.js, shared/ctxmenu.js, fontcreator/js/store.js
+const { describe, it, expect, waitFor, sleep } = SlopTest;
+let W, D, FC;
+const S = () => FC.state, P = () => W.SlopFont.paths;
+const rightClick = (el, x = 10, y = 10) => { const b = el.getBoundingClientRect(); el.dispatchEvent(new W.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + x, clientY: b.top + y, detail: 1 })); };
+const menuRow = (label) => [...D.querySelectorAll('.sui-menu .sui-row')].find((r) => r.querySelector('.sui-lbl').textContent === label);
+const menuLabels = () => [...D.querySelectorAll('.sui-menu .sui-row .sui-lbl')].map((x) => x.textContent);
+const ctrl = (k, shift) => FC.editor.canvas().dispatchEvent(new W.KeyboardEvent('keydown', { key: k, ctrlKey: true, shiftKey: !!shift, bubbles: true, cancelable: true }));
+const cellOf = (ch) => D.querySelector(`#fc-cells .fc-cell[data-id="u${ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}"]`);
+const click = (el, mods = {}) => el.dispatchEvent(new W.MouseEvent('click', Object.assign({ bubbles: true, cancelable: true, detail: 1 }, mods)));
+const box = (x, y, w, h) => P().fromSvg(`M${x} ${y} L${x + w} ${y} L${x + w} ${y + h} L${x} ${y + h} Z`);
+describe('Slop Font: undo and the view', () => {
+  it('Undo of an edit on another glyph goes to that glyph, so what is undone is seen', async () => {
+    ({ W, D, FC } = await FT.open(document.getElementById('app')));
+    S().select('A');
+    S().edit('box', 'glyph', (p, g) => { g.contours = box(100, 0, 300, 700); });
+    S().select('B');
+    expect(S().cur()).toBe('u0042');
+    S().undo();
+    expect(S().cur()).toBe('u0041');
+    expect(S().view().contours.length).toBe(0);
+    expect(D.querySelector('#fc-cells .fc-cell[aria-current="true"]').dataset.id).toBe('u0041');
+    S().redo();
+    expect(S().view().contours.length).toBe(1);
+  });
+  it('a resize keeps a zoomed view (the point at the centre too); an untouched view is fitted again', async () => {
+    const E = FC.editor, fr = document.getElementById('app');
+    E.fit();
+    fr.style.width = '1180px';
+    await sleep(300);
+    const zFit = E.cam().z;
+    E.zoomBy(3);
+    const z = E.cam().z, r = E.canvas().getBoundingClientRect(), mid = E.toFont(r.width / 2, r.height / 2);
+    fr.style.width = '1080px';
+    await sleep(300);
+    expect(E.cam().z).toBe(z);
+    const r2 = E.canvas().getBoundingClientRect(), mid2 = E.toFont(r2.width / 2, r2.height / 2);
+    expect(Math.abs(mid2.x - mid.x) < 2 && Math.abs(mid2.y - mid.y) < 2).toBe(true);
+    E.fit();
+    fr.style.width = '1280px';
+    await sleep(300);
+    expect(E.cam().z).not.toBe(z);
+    expect(E.cam().z).toBeGreaterThanOrEqual(zFit);   // fitted to the wider stage
+  });
+});
+describe('Slop Font: copy and paste, menus', () => {
+  it('Ctrl+C copies the selected contour, Ctrl+V pastes it into another glyph as one undo step, Ctrl+X cuts', async () => {
+    S().select('i');
+    S().edit('i', 'glyph', (p, g) => { g.contours = box(100, 0, 100, 500).concat(box(100, 600, 100, 100)); });
+    FC.tools.set('select');
+    S().clearSel(); S().sel.contours.add(1); S().view().contours[1].pts.forEach((_, i) => S().sel.points.add('1:' + i));
+    FC.editor.focus();
+    ctrl('c');
+    expect(FC.clip.size()).toBe(1);
+    S().select('j');
+    S().edit('j', 'glyph', (p, g) => { g.contours = box(100, -200, 100, 700); });
+    ctrl('v');
+    expect(S().view().contours.length).toBe(2);
+    expect(P().bbox([S().view().contours[1]])).toEqual(P().bbox([S().project().glyphs.find((x) => x.id === 'u0069').contours[1]]));
+    expect(FC.ops.selected()).toEqual([1]);
+    S().undo();
+    expect(S().view().contours.length).toBe(1);
+    S().redo();
+    S().sel.contours.add(1); S().view().contours[1].pts.forEach((_, i) => S().sel.points.add('1:' + i));
+    ctrl('x');
+    expect(S().view().contours.length).toBe(1);
+    expect(FC.clip.size()).toBe(1);
+  });
+  it('a right-click on the canvas opens its menu: Cut, Copy, Paste, Delete, Union, Subtract, Flip, Select all', async () => {
+    rightClick(FC.editor.canvas(), 200, 200);
+    await waitFor(() => D.querySelector('.sui-menu'));
+    const L = menuLabels();
+    for (const k of ['ui.cut', 'ui.copy', 'ui.paste', 'ui.delete', 'fontcreator.cmd.union', 'fontcreator.cmd.subtract', 'fontcreator.cmd.flip_h', 'ui.select_all']) expect(L).toContain(W.SlopI18n.t(k));
+    expect(menuRow(W.SlopI18n.t('ui.copy')).disabled).toBe(true);   // nothing selected
+    menuRow(W.SlopI18n.t('ui.select_all')).click();
+    expect(FC.ops.selected()).toEqual([0]);
+  });
+});
+
+describe('Slop Font: several glyphs at once', () => {
+  it('Ctrl+click and Shift+click pick cells; a right-click on a picked one clears them all as one undo step', async () => {
+    for (const ch of 'abcd') { S().select(ch); S().edit(ch, 'glyph', (p, g) => { g.contours = box(50, 0, 300, 500); }); }
+    FC.grid.open('u0061');
+    click(cellOf('a'));
+    click(cellOf('c'), { shiftKey: true });
+    expect(FC.pick.ids()).toEqual(['u0061', 'u0062', 'u0063']);
+    click(cellOf('b'), { ctrlKey: true });
+    expect(FC.pick.ids()).toEqual(['u0061', 'u0063']);
+    expect(cellOf('c').classList.contains('fc-picked')).toBe(true);
+    expect(S().cur()).toBe('u0061');   // picking does not open
+    rightClick(cellOf('c'));
+    await waitFor(() => D.querySelector('.sui-menu'));
+    menuRow(W.SlopI18n.t('fontcreator.menu.clear', { n: 2 })).click();
+    const drawn = (ch) => S().project().glyphs.find((x) => x.unicode === ch.codePointAt(0)).contours.length;
+    expect([drawn('a'), drawn('b'), drawn('c')]).toEqual([0, 1, 0]);
+    S().undo();
+    expect([drawn('a'), drawn('b'), drawn('c')]).toEqual([1, 1, 1]);
+  });
+  it('the panel\'s Add an accent from… and Delete act on every picked glyph; a plain click starts again', async () => {
+    S().select('.');
+    S().edit('dot', 'glyph', (p, g) => { g.contours = box(0, 700, 80, 80); });
+    FC.grid.open('u0061');
+    click(cellOf('a')); click(cellOf('b'), { shiftKey: true });
+    D.getElementById('fc-add-from').click();
+    await waitFor(() => D.querySelector('.sui-dlg input'));
+    const inp = D.querySelector('.sui-dlg input'); inp.value = '.';
+    [...D.querySelectorAll('.sui-dlg .sui-primary')].pop().click();
+    const count = (ch) => S().project().glyphs.find((x) => x.unicode === ch.codePointAt(0)).contours.length;
+    await waitFor(() => count('a') === 2);
+    expect(count('b')).toBe(2);
+    expect(count('c')).toBe(1);
+    D.getElementById('fc-delete-glyph').click();
+    await waitFor(() => D.querySelector('.sui-dlg .sui-danger, .sui-dlg .sui-primary'));
+    [...D.querySelectorAll('.sui-dlg .sui-danger, .sui-dlg .sui-primary')].pop().click();
+    await waitFor(() => !S().project().glyphs.some((x) => x.unicode === 0x61 || x.unicode === 0x62));
+    S().undo();
+    expect(count('a')).toBe(2);
+    click(cellOf('c'));
+    expect(FC.pick.size()).toBe(0);
+    expect(S().cur()).toBe('u0063');
+  });
+});
+describe('Slop Font: kept in this browser', () => {
+  it('a change the browser does not keep says so once, with Download project, and leaving then asks first', async () => {
+    const snap = S().snapshot;
+    S().snapshot = () => { throw new W.DOMException('full', 'QuotaExceededError'); };
+    try {
+      S().edit('x', 'glyph', (p, g) => { g.contours = box(0, 0, 50, 50); });
+      expect(await FC.store.flush()).toBe(false);
+      const toast = D.querySelector('.sui-toast');
+      expect(toast.textContent).toContain(W.SlopI18n.t('fontcreator.store.not_kept'));
+      expect(toast.querySelector('.sui-toast-act').textContent).toBe(W.SlopI18n.t('fontcreator.app.download_project'));
+      const ev = new W.Event('beforeunload', { cancelable: true });
+      W.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(true);
+    } finally { S().snapshot = snap; }
+    expect(await FC.store.flush()).toBe(true);
+    const ev = new W.Event('beforeunload', { cancelable: true });
+    W.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+});
+SlopTest.run({ name: 'Slop Font: editing' });
+</script>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Shrink in Swedish</title>
+  <!-- Covers: shrink/index.html, shrink/i18n/index.js, shrink/js/app/main.js, shrink/js/app/layout.js, shrink/js/app/settings.js, shrink/js/app/words.js, shrink/js/app/view.js, shrink/js/commands.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script src="app-sv.js"></script>
+  <script>
+  AppSv.spec({
+    name: 'Slop Shrink', path: '../../shrink/index.html', ns: 'shrink',
+    ready: (doc) => doc.querySelector('#sk-panel .sf-h') && doc.querySelector('#sk-run'),
+    checks: [
+      ['#sk-run', 'Krymp till 10 MB', 'Shrink to 10 MB'],
+      ['#sk-panel-open', 'Inställningar för krympning', 'Shrink settings'],
+      ['#sk-goal-note', 'Discord utan Nitro', 'Discord without Nitro'],
+      ['#sk-size', 'Auto (skarpast för storleken)', 'Auto (sharpest for the size)'],
+      ['#sk-panel', 'Storleksmål', 'Size goal'],
+      ['.sk-card[data-v="25"]', 'E-post', 'Email'],
+      ['#sk-view', 'Video', 'Video', 'aria-label'],
+    ],
+  });
+  SlopTest.run({ name: 'Slop Shrink in Swedish' });
+  </script>
+</body>
+</html>

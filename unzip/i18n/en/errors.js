@@ -1,0 +1,27 @@
+/* Slop Unzip, English: what went wrong, in plain words, and what to do about it (util.words: unzip.err.<code>). {name} is
+ * the file's name. Rules: shared/i18n/APPS-HOWTO.md. */
+window.SlopI18n && window.SlopI18n.add('en', {
+  'unzip.err.this_file': 'This file',
+  'unzip.err.notzip': '{name} is not a complete ZIP file: its end is missing. If it is still downloading, wait for it to finish.',
+  'unzip.err.split': '{name} is one part of an archive split into pieces (.z01, .part2.rar, .001). Slop Unzip opens whole archives: join the parts with the program that made them, or ask for one file.',
+  'unzip.err.damaged': '{name} is damaged or cut short, so it cannot be read. If you downloaded it, download it again.',
+  'unzip.err.method': '{name} uses a kind of compression Slop Unzip cannot unpack yet ({method}).',
+  'unzip.err.aes': '{name} is locked with AES encryption, and this browser cannot decrypt it on this page (it needs a secure https page).',
+  'unzip.err.password': '{name} needs a password.',
+  'unzip.err.badpass': 'That password does not open {name}.',
+  'unzip.err.encrypted': '{name} is encrypted in a way Slop Unzip cannot open yet (an encrypted 7z or RAR).',
+  'unzip.err.unknown': '{name} is not an archive format this tool knows. It opens ZIP, RAR, 7z, TAR, GZ, BZ2, XZ, CAB, ISO and more.',
+  'unzip.err.zstd': '{name} is compressed with Zstandard (.zst), which Slop Unzip cannot open yet.',
+  'unzip.err.dmg': '{name} is a Mac disk image (.dmg). Open it on a Mac: Slop Unzip does not read disk images.',
+  'unzip.err.crc': '{name} came out different from what the archive says (its checksum does not match), so the archive is damaged.',
+  'unzip.err.engine': 'The part of Slop Unzip that reads RAR and 7z did not start. Reload the page and try again. Offline, it works once it has been opened online.',
+  'unzip.err.sparse': '{name} is a sparse file, which Slop Unzip cannot unpack yet.',
+  'unzip.err.empty': '{name} is empty: there is nothing in it to open.',
+  'unzip.err.memory': '{name} is too big to unpack in this browser tab. Extract fewer files at a time, or use a computer with more memory.',
+  'unzip.err.nottar': '{name} is not a TAR archive.',
+  'unzip.err.abort': 'Stopped.',
+  'unzip.err.write': 'The browser did not allow saving into that folder. Choose another folder.',
+  'unzip.err.quota': 'There is no room left to save. Free some space and try again.',
+  'unzip.err.busy': 'Wait for the job that is running to finish, or stop it first.',
+  'unzip.err.other': '{name} could not be read: {msg}',
+});

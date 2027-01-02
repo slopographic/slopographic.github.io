@@ -1,0 +1,83 @@
+/* Slop Collage: the page, the header, the View · Panel layout (shared/frame/frame.css), the toolbar, the collage (its
+   canvas and the cells over it) and the photo strip. Colours come from the --sl-* tokens that shared/theme/theme.js sets
+   on every page, in every theme (with fallbacks). The panel's own controls: panel.css. */
+:root {
+  --cl-bg: var(--sl-background, #161616); --cl-panel: var(--sl-surface, #1f1f1f); --cl-line: var(--sl-border, #333);
+  --cl-fg: var(--sl-text, #ececec); --cl-dim: var(--sl-muted, color-mix(in srgb, var(--cl-fg) 72%, var(--cl-bg)));
+  --cl-accent: var(--sl-accent, #d4ff3a); --cl-on-accent: var(--sl-on-accent, #111); --cl-radius: 10px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--cl-bg); color: var(--cl-fg); font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  display: flex; flex-direction: column; overflow: hidden; }
+h2, p { margin: 0; }
+.cl-bar { position: sticky; top: 0; z-index: 5; background: var(--cl-panel); border-bottom: 1px solid var(--cl-line); padding: 0 16px;
+  --slop-hbtn-h: 36px; --slop-hbtn-radius: 8px; --slop-hbtn-bg: var(--cl-panel); --slop-hbtn-line: var(--cl-line); --slop-hbtn-fs: 13px; }
+.cl-bar .brand { display: grid; place-items: center; width: 36px; height: 36px; flex: none; color: var(--cl-accent); text-decoration: none; }
+.cl-main { flex: 1 1 auto; min-height: 0; }
+.cl-view { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px; }
+.cl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* the toolbar: Undo, Redo, Shuffle, Start over and what the collage holds */
+.cl-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cl-tools .sui-btn { min-height: 34px; }
+.cl-status { flex: 1 1 200px; min-width: 0; color: var(--cl-dim); font-size: 13px; text-align: end; }
+.cl-status.is-swap { color: var(--cl-fg); font-weight: 700; }
+
+/* the collage: the board has the page's shape (js/stage.js sizes it); the cells lie over the canvas */
+/* empty: room under the collage for the drop zone's steps and the sample; with photos: as much of the window as it can */
+.cl-stage { flex: none; height: clamp(260px, calc(100vh - 420px), 460px); display: grid; place-items: center; padding: 4px; }
+.cl-has .cl-stage { height: max(320px, calc(100vh - 300px)); }
+.cl-board { position: relative; box-shadow: 0 1px 3px rgba(0, 0, 0, .25), 0 8px 28px rgba(0, 0, 0, .18); outline: 1px solid var(--cl-line); }
+.cl-canvas { display: block; width: 100%; height: 100%; }
+.cl-cells { position: absolute; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.cl-cell { position: absolute; cursor: grab; outline: none; border-radius: 2px; transform-origin: 50% 50%; }
+.cl-cell.is-empty { cursor: pointer; }
+.cl-cell:hover { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--cl-accent) 55%, transparent); }
+.cl-cell.is-sel, .cl-cell:focus-visible { box-shadow: inset 0 0 0 3px var(--cl-accent), inset 0 0 0 5px var(--cl-bg); }
+.cl-cell.is-target { box-shadow: inset 0 0 0 4px var(--cl-accent); background: color-mix(in srgb, var(--cl-accent) 22%, transparent); }
+.cl-cell.is-from { box-shadow: inset 0 0 0 3px var(--cl-accent); background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--cl-accent) 18%, transparent) 0 8px, transparent 8px 16px); }
+.is-swapping .cl-cell { cursor: copy; }
+.cl-cell:active { cursor: grabbing; }
+.cl-handle { display: none; position: absolute; right: -9px; bottom: -9px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--cl-accent); border: 2px solid var(--cl-bg); cursor: nwse-resize; }
+.cl-handle::before { content: ""; position: absolute; inset: calc((18px - var(--slop-hit, 18px)) / 2); }   /* a finger's grab */
+.cl-cell.is-free.is-sel .cl-handle { display: block; }
+
+/* the photo strip */
+.cl-tray { display: grid; gap: 6px; }
+.cl-tray-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.cl-tray-head h2 { font-size: 14px; }
+.cl-tray-count { color: var(--cl-dim); font-size: 13px; flex: 1 1 auto; }
+.cl-note { color: var(--cl-dim); font-size: 12.5px; }
+.cl-strip { list-style: none; margin: 0; padding: 4px 2px 8px; display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; }
+.cl-tray-item { position: relative; flex: none; }
+.cl-thumb { position: relative; display: block; width: 76px; height: 76px; padding: 0; border: 2px solid var(--cl-line); border-radius: 8px; overflow: hidden;
+  background: var(--cl-panel); cursor: pointer; touch-action: pan-x; }
+.cl-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.cl-thumb:hover, .cl-thumb:focus-visible { border-color: var(--cl-accent); outline: none; }
+.cl-badge { position: absolute; left: 4px; top: 4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; font: 700 12px/20px system-ui, sans-serif;
+  text-align: center; background: var(--cl-accent); color: var(--cl-on-accent); }
+.cl-tray-item.is-out .cl-thumb { border-style: dashed; }
+.cl-tray-item.is-out .cl-thumb img { opacity: .55; }
+.cl-thumb-x { position: absolute; right: -6px; top: -6px; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1px solid var(--cl-line);
+  background: var(--cl-panel); color: var(--cl-fg); font: 700 15px/1 system-ui, sans-serif; cursor: pointer; }
+.cl-thumb-x:hover, .cl-thumb-x:focus-visible { border-color: var(--cl-accent); outline: none; }
+.cl-ghost { position: fixed; z-index: 3000; width: 64px; height: 64px; object-fit: cover; border-radius: 8px; pointer-events: none; transform: translate(-50%, -50%) rotate(-4deg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .4); border: 2px solid var(--cl-accent); }
+.cl-drop { border: 1px dashed var(--cl-line); border-radius: var(--cl-radius); padding: 12px; }
+.cl-has .cl-drop { padding: 8px 12px; }
+
+@media (pointer: coarse) {
+  .cl-tools .sui-btn { min-height: 44px; }
+  .cl-thumb { width: 84px; height: 84px; }
+  .cl-thumb-x { width: 32px; height: 32px; right: -8px; top: -8px; }
+  .cl-handle { width: 26px; height: 26px; right: -13px; bottom: -13px; }
+}
+/* phones: the page scrolls; the collage is as wide as the screen and at most two thirds of its height */
+@media (max-width: 860px) {
+  .cl-view { padding: 10px 16px 16px; }
+  .cl-stage, .cl-has .cl-stage { height: min(66vh, calc((100vw - 40px) / var(--cl-aspect, 1))); }
+  .cl-status { flex-basis: 100%; text-align: start; }
+}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="slop-test-limit" content="420">
+  <title>Slop Stems · AI: 4 stems for real: the model from Hugging Face after Get more, run on the sample song (downloads 75 MB)</title>
+  <style>body { margin: 0; }</style>
+</head>
+<body>
+  <!-- Covers: stems/js/engine/ort.js, stems/js/engine/worker.js, stems/js/engine/engine.js, stems/js/core/spleeter.js, stems/js/model.js, stems/js/split.js, stems/js/app.js -->
+  <script src="../harness.js"></script>
+  <script src="stems-frame.js"></script>
+  <script>
+  // The person's path, all of it real: the sample song, AI: 4 stems, the main button, Download in Get more (the model's four
+  // files from Hugging Face at the pinned revision, each checked against its SHA-256 and kept in IndexedDB), ONNX Runtime in
+  // the worker (WebAssembly here: the test browser's GPU is a software one), and the four stems back in the mixer. Needs the
+  // network: 75 MB, or the test runner's download cache (tests/netcache.mjs, the URLs in tests/net-urls.txt).
+  const { describe, it, expect, waitFor } = SlopTest;
+  const T = StemsTest;
+
+  describe('Slop Stems · AI: 4 stems on the real model', () => {
+    it('Get more, then the split: four stems that add up to the song, each the part of the sample it should be', async () => {
+      const D = await T.open(1280), S = await T.sample(D), W = D.defaultView;
+      await S.model.remove().catch(() => {});
+      D.querySelector('#st-mode [data-v="ai"]').click();
+      const run = await waitFor(() => T.footButton(D, /Get the model and split/));
+      run.click();
+      const dlg = await waitFor(() => D.querySelector('.ai-dlg'));
+      [...dlg.querySelectorAll('button')].find((b) => /^Download/.test(b.textContent)).click();
+      await waitFor(() => S.split.job() && S.split.job().kind === 'ai', { timeout: 240000 });
+      expect(D.getElementById('st-progress').hidden).toBe(false);
+      await waitFor(() => !S.split.job() && S.app.state().split.mode === 'ai', { timeout: 300000 });
+      const st = S.app.state();
+      expect(st.split.stems.map((s) => s.id)).toEqual(['vocals', 'drums', 'bass', 'other']);
+      expect(['wasm', 'webgpu']).toContain(st.split.backend);
+      expect(await S.model.status()).toBe('installed');
+      // the four stems are the song (the masks add up to one)
+      const song = S.audio.channels(st.song.buffer), chans = st.split.stems.map((s) => S.audio.channels(s.buffer));
+      let worst = 0;
+      for (let c = 0; c < 2; c++) for (let i = 0; i < song[c].length; i += 37) worst = Math.max(worst, Math.abs(chans.reduce((n, x) => n + x[c][i], 0) - song[c][i]));
+      expect(worst).toBeLessThan(2e-3);
+      // and each is the right part: the drums, the bass, the chords and the synth lead in "other" (it is no human voice)
+      const parts = S.sample.make().parts, at = (id) => chans[st.split.stems.findIndex((s) => s.id === id)];
+      expect(T.share(at('drums'), parts.drums)).toBeGreaterThan(0.6);
+      expect(T.share(at('bass'), parts.bass)).toBeGreaterThan(0.85);
+      expect(T.share(at('other'), parts.keys)).toBeGreaterThan(0.8);
+      expect([...D.querySelectorAll('.st-row')].map((r) => r.dataset.stem)).toEqual(['vocals', 'drums', 'bass', 'other']);
+      expect(D.getElementById('st-note').textContent).toMatch(/^Split on this device .*The sample's lead is a synthesiser/);
+      // the split is kept: back to the instant karaoke and to the AI split again, at once
+      D.querySelector('#st-mode [data-v="instant"]').click();
+      expect(S.app.state().split.mode).toBe('instant');
+      D.querySelector('#st-mode [data-v="ai"]').click();
+      expect(S.app.state().split.mode).toBe('ai');
+      await S.model.remove();
+      expect(await S.model.status()).toBe('needs-download');
+    }, { timeout: 400000 });
+  });
+  SlopTest.run();
+  </script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Settings: Defaults and Exchange rates share one settings record</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; width: 1100px; height: 900px; }</style></head>
+<body>
+  <!-- Covers: settings/defaults.js, settings/rates.js -->
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, afterEach, expect, waitFor } = SlopTest;
+  /** Settings in a fresh iframe, once both sections have read the settings record. */
+  async function open() {
+    for (const old of document.querySelectorAll('iframe')) old.remove();
+    SlopTest.english();
+    const f = document.createElement('iframe');
+    f.src = '../../settings/index.html';
+    document.body.append(f);
+    await waitFor(() => {
+      const D = f.contentDocument;
+      const cur = D && D.readyState === 'complete' && D.getElementById('set-currency');
+      return cur && !cur.disabled && D.getElementById('rates-status').textContent;
+    }, { timeout: 30000 });
+    return f.contentWindow;
+  }
+  const stored = async (w) => (await w.SlopData.store.get('settings', 'main')).value;
+  /** Picks a value in a select the way a person does. */
+  function choose(w, id, value) {
+    const s = w.document.getElementById(id);
+    s.value = value;
+    s.dispatchEvent(new w.Event('change'));
+  }
+  /** Ticks "Update on open" (the rates switch on first) and waits for the save. */
+  async function tickOpen(w) {
+    const sw = w.document.getElementById('set-rates'), open = w.document.getElementById('set-rates-open');
+    if (!sw.checked) sw.click();
+    await waitFor(() => !open.disabled);
+    const v = (await stored(w)).version;
+    open.click();
+    await waitFor(async () => (await stored(w)).version > v);
+  }
+
+  describe('Settings: Defaults and Exchange rates', () => {
+    afterEach(async () => {
+      const w = document.querySelector('iframe') && document.querySelector('iframe').contentWindow;
+      if (!w || !w.SlopData) return;
+      const s = await stored(w);
+      await w.SlopData.store.put('settings', Object.assign({}, s, { ratesUpdateOnOpen: false, defaultCurrency: 'USD', locale: 'en-US' }));
+      if (w.SlopConsent) w.SlopConsent.revoke('rates');
+    });
+
+    it('a new default currency stays when Update on open is ticked after it', async () => {
+      const w = await open();
+      choose(w, 'set-currency', 'SEK');
+      await waitFor(() => /SEK/.test(w.document.getElementById('defaults-note').textContent));
+      expect((await stored(w)).defaultCurrency).toBe('SEK');
+      await tickOpen(w);
+      const s = await stored(w);
+      expect(s.ratesUpdateOnOpen).toBe(true);
+      expect(s.defaultCurrency).toBe('SEK');
+    });
+
+    it('a save made elsewhere is kept, and the Defaults selects show it', async () => {
+      const w = await open();
+      const s = await stored(w);   // as Admin in another tab or a loaded folder config would
+      expect((await w.SlopData.store.put('settings', Object.assign({}, s, { locale: 'sv-SE', defaultTaxRate: 2500 }))).ok).toBe(true);
+      await waitFor(() => w.document.getElementById('set-locale').value === 'sv-SE');
+      await tickOpen(w);
+      choose(w, 'set-currency', 'EUR');
+      await waitFor(async () => (await stored(w)).defaultCurrency === 'EUR');
+      const after = await stored(w);
+      expect(after.locale).toBe('sv-SE');
+      expect(after.defaultTaxRate).toBe(2500);
+      expect(after.ratesUpdateOnOpen).toBe(true);
+    });
+  });
+  SlopTest.run({ name: 'Settings: Defaults and Exchange rates' });
+  </script>
+</body>
+</html>

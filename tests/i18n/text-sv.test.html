@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Text in Swedish</title>
+  <!-- Covers: text/i18n/index.js, text/js/main.js, text/js/panel.js, text/js/stats.js, text/js/keywords-ui.js, text/js/compare.js, text/js/find-ui.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script src="app-sv.js"></script>
+  <script>
+  AppSv.spec({
+    name: 'Slop Text', path: '../../text/index.html', ns: 'text',
+    ready: (doc) => doc.querySelector('#tx-panel .sf-h') && doc.querySelector('#tx-copy') && doc.querySelector('#tx-scope').textContent,
+    checks: [
+      ['.tx-tile[data-stat="words"] .tx-lab', 'Ord', 'Words'],
+      ['.tx-tile[data-stat="nospace"] .tx-lab', 'Utan blanksteg', 'Without spaces'],
+      ['#tx-text', 'Skriv eller klistra in', 'Type or paste', 'placeholder'],
+      ['#tx-sample', 'Prova med en exempeltext', 'Try a sample text'],
+      ['#tx-kw-h', 'Nyckelordstäthet', 'Keyword density'],
+      ['#tx-cmp-open', 'Jämför…', 'Compare…'],
+      ['#tx-panel .sf-h', 'Ändra skiftläge', 'Change case'],
+      ['[data-case="upper"]', 'VERSALER', 'UPPER CASE'],
+      ['[data-line="dedupe"]', 'Ta bort dubbletter', 'Remove duplicates'],
+      ['#tx-scope', 'hela texten', 'all of the text'],
+      ['#tx-copy', 'Kopiera texten', 'Copy text'],
+      ['#tx-f-all', 'Ersätt alla', 'Replace all'],
+    ],
+  });
+  SlopTest.run({ name: 'Slop Text in Swedish' });
+  </script>
+</body>
+</html>

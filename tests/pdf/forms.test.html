@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop PDF: form answers</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- Form answers after a page edit, in a stored tab, with a MaxLen, after undo, and drawn before the Forms panel opens.
+       The PDFs are made in the test with the app's pdf-lib.
+       Covers: pdf/js/io/forms.js, pdf/js/tools/doc-panels.js, pdf/js/io/doc-state.js -->
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script src="pdf.helpers.js"></script>
+  <script src="pdf.spec-forms.js"></script>
+  <script src="pdf.spec-forms-page.js"></script>
+  <script>SlopTest.run({ name: 'Slop PDF: form answers' });</script>
+</body>
+</html>

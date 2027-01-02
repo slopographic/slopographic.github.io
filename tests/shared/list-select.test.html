@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shared · SlopList picking (multi-select and bulk actions)</title>
+  <link rel="stylesheet" href="../../shared/slopui.css">
+  <link rel="stylesheet" href="../../shared/ui/list.css">
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <div id="host"></div>
+  <ul id="grid"></ul>
+  <script src="../harness.js"></script>
+  <script src="../../shared/profile/profile.js"></script>
+  <script src="../../shared/i18n/i18n.js"></script>
+  <script src="../../shared/slopui.js"></script>
+  <script src="../../shared/ctxmenu.js"></script>
+  <script src="../../shared/ui/list.js"></script>
+  <script>
+  // Covers: shared/ui/list.js, shared/ui/list.css, shared/i18n/ui/en/finder.js
+  const { describe, it, expect, beforeEach, waitFor, sleep, run } = SlopTest;
+  const host = document.getElementById('host');
+  const rows = () => [...host.querySelectorAll('.sl-row')];
+  const row = (id) => host.querySelector(`.sl-row[data-key="${id}"]`);
+  const click = (el, o = {}) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...o }));
+  const key = (el, k, o = {}) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
+  const picked = () => rows().filter((r) => r.classList.contains('is-picked')).map((r) => r.dataset.key);
+  const bar = () => host.querySelector('.sl-bulk');
+  const barButtons = () => [...bar().querySelectorAll('button')].map((b) => b.textContent);
+  const RECS = [{ id: 'a', status: 'draft' }, { id: 'b', status: 'draft' }, { id: 'c', status: 'issued' }, { id: 'd', status: 'draft' }];
+  let opened, ran, asked, after, list;
+  const make = () => SlopList.mount(host, {
+    label: 'Invoices', row: (r) => ({ title: 'Invoice ' + r.id, meta: [r.status] }), open: (r) => { opened = r.id; },
+    menu: (r) => [{ label: 'Open ' + r.id, act: () => {} }],
+    select: { after: () => { after++; }, why: (r) => 'refused: ' + r.error, actions: [
+      { label: 'Issue', only: (r) => r.status === 'draft', ask: async (recs) => { asked = recs.map((r) => r.id); return true; },
+        run: (r) => { ran.push(r.id); return r.id === 'd' ? { ok: false, error: 'locked' } : { ok: true }; } },
+      { label: () => 'PDF', run: (r) => { ran.push('pdf:' + r.id); return true; } },
+    ] },
+  });
+
+  describe('SlopList picking (opts.select)', () => {
+    beforeEach(async () => {
+      await waitFor(() => SlopI18n.has && SlopI18n.has('ui.list.n_picked'), { timeout: 8000 });
+      opened = null; ran = []; asked = null; after = 0; SlopUI.closeMenu();
+      if (list) list.destroy();
+      list = make(); list.set(RECS);
+    });
+    it('the list is a listbox of options; nothing is picked and the bar is hidden at first', () => {
+      const box = host.querySelector('.sl-list');
+      expect([box.getAttribute('role'), box.getAttribute('aria-multiselectable'), rows()[0].getAttribute('role'), rows()[0].getAttribute('aria-selected')])
+        .toEqual(['listbox', 'true', 'option', 'false']);
+      expect(bar().hidden).toBe(true);
+      expect(host.firstElementChild).toBe(bar());   // the bar sits over the rows
+    });
+    it('Ctrl or Cmd click adds or removes a row without opening it; a plain click opens one and drops the picks', () => {
+      click(row('b'), { ctrlKey: true });
+      click(row('c'), { metaKey: true });
+      expect([picked(), opened, row('b').getAttribute('aria-selected')]).toEqual([['b', 'c'], null, 'true']);
+      expect(list.selected().map((r) => r.id)).toEqual(['b', 'c']);
+      click(row('c'), { ctrlKey: true });
+      expect(picked()).toEqual(['b']);
+      click(row('a'));
+      expect([picked(), opened]).toEqual([[], 'a']);
+    });
+    it('Shift click picks the range from the last clicked row; Ctrl+Shift adds a range to the picks', () => {
+      click(row('a'));                       // the anchor (it opens, as a click does)
+      click(row('c'), { shiftKey: true });
+      expect([picked(), opened]).toEqual([['a', 'b', 'c'], 'a']);
+      click(row('d'), { ctrlKey: true });
+      click(row('a'), { ctrlKey: true });    // the anchor is now a
+      click(row('b'), { shiftKey: true });
+      expect(picked()).toEqual(['a', 'b']);
+      click(row('d'), { shiftKey: true, ctrlKey: true });
+      expect(picked()).toEqual(['a', 'b', 'c', 'd']);
+    });
+    it('keys on a row: Space toggles, Shift+arrows extend from it, Ctrl+A picks all, Escape drops them', () => {
+      list.focusRow(1);
+      key(row('b'), ' ');
+      expect(picked()).toEqual(['b']);
+      key(row('b'), 'ArrowDown', { shiftKey: true });
+      expect([picked(), document.activeElement.dataset.key]).toEqual([['b', 'c'], 'c']);
+      key(row('c'), 'ArrowDown', { shiftKey: true });
+      key(row('d'), 'ArrowUp', { shiftKey: true });
+      expect(picked()).toEqual(['b', 'c']);
+      key(row('c'), 'a', { ctrlKey: true });
+      expect(picked()).toEqual(['a', 'b', 'c', 'd']);
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      row('c').dispatchEvent(esc);
+      expect([picked(), esc.defaultPrevented]).toEqual([[], true]);
+      key(row('c'), 'ArrowDown');            // a plain arrow still only moves
+      expect([picked(), document.activeElement.dataset.key]).toEqual([[], 'd']);
+    });
+    it('the bar counts the picks and offers each action for the rows it applies to, with Clear selection', () => {
+      click(row('a'), { ctrlKey: true });
+      expect([bar().hidden, bar().querySelector('.sl-bulk-n').textContent, barButtons()]).toEqual([false, '1 selected', ['Issue', 'PDF', 'Clear selection']]);
+      click(row('c'), { ctrlKey: true });
+      expect([bar().querySelector('.sl-bulk-n').textContent, barButtons()]).toEqual(['2 selected', ['Issue (1)', 'PDF', 'Clear selection']]);
+      [...bar().querySelectorAll('button')].pop().click();
+      expect([picked(), bar().hidden]).toEqual([[], true]);
+    });
+    it('an action asks once, runs on each row it applies to, says how many worked and why one did not, then redraws', async () => {
+      list.picks.set(['a', 'b', 'c', 'd']);
+      bar().querySelector('button').click();   // Issue (3)
+      await waitFor(() => after === 1);
+      expect([asked, ran]).toEqual([['a', 'b', 'd'], ['a', 'b', 'd']]);
+      expect(document.querySelector('.sui-toast').textContent).toContain('Issue: done for 2 of 3. refused: locked');
+      [...bar().querySelectorAll('button')].find((b) => b.textContent === 'PDF').click();
+      await waitFor(() => after === 2);
+      expect(ran.slice(3)).toEqual(['pdf:a', 'pdf:b', 'pdf:c', 'pdf:d']);
+      expect(document.querySelector('.sui-toast').textContent).toContain('PDF: done for 4 of 4');
+    });
+    it('a redraw keeps the picks of rows still shown and drops the rest', () => {
+      list.picks.set(['a', 'c']);
+      list.set(RECS.filter((r) => r.id !== 'c'));
+      expect([picked(), list.selected().map((r) => r.id), bar().querySelector('.sl-bulk-n').textContent]).toEqual([['a'], ['a'], '1 selected']);
+    });
+    it('on a touch screen: the row menu has Select, and while rows are picked a tap toggles instead of opening', async () => {
+      row('b').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }));
+      await waitFor(() => document.querySelector('.sui-menu'));
+      const items = [...document.querySelectorAll('.sui-menu .sui-row')];
+      expect(items.map((r) => r.textContent.trim())).toEqual(['Open b', 'Select']);
+      items[1].click();
+      expect(picked()).toEqual(['b']);
+      row('c').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+      click(row('c'));
+      expect([picked(), opened]).toEqual([['b', 'c'], null]);
+    });
+  });
+
+  describe('SlopList.select on a list the app draws (a CRM-like grid with its own checkboxes)', () => {
+    it('Ctrl click does not run the row button; the checkbox is the handle; Shift on it picks a range; the app paints quietly', () => {
+      const grid = document.getElementById('grid'), opens = [], changes = [];
+      grid.replaceChildren(...['x', 'y', 'z'].map((id) => {
+        const li = document.createElement('li'); li.dataset.id = id;
+        li.innerHTML = `<input type="checkbox" class="pick"><button type="button" class="open">${id}</button>`;
+        li.querySelector('.open').addEventListener('click', () => opens.push(id));
+        return li;
+      }));
+      const P = SlopList.select(grid, { handle: '.pick', onChange: (ids) => changes.push(ids.join()) });
+      const li = (id) => grid.querySelector(`[data-id="${id}"]`);
+      click(li('y').querySelector('.open'), { ctrlKey: true });
+      expect([opens, changes, li('y').classList.contains('is-picked'), li('y').hasAttribute('aria-selected')]).toEqual([[], ['y'], true, false]);
+      li('x').querySelector('.pick').click();          // the box: toggles (and stays checked: not cancelled)
+      expect([changes.pop(), li('x').querySelector('.pick').checked]).toEqual(['y,x', true]);
+      li('z').querySelector('.pick').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, shiftKey: true }));
+      expect(changes.pop()).toEqual('x,y,z');
+      P.set(['z'], true);                              // the app's own picks: painted, no callback
+      expect([changes.length, li('z').classList.contains('is-picked'), li('x').classList.contains('is-picked')]).toEqual([1, true, false]);
+      click(li('x').querySelector('.open'));
+      expect([opens, changes.pop()]).toEqual([['x'], '']);   // a plain click runs the button and drops the picks
+      P.destroy();
+    });
+  });
+  run();
+  </script>
+</body>
+</html>

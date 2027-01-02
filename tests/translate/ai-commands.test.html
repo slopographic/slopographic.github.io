@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Translate assistant commands</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: translate/js/ai-commands.js, translate/js/commands.js
+  // The engine is the test's own (SlopTranslate.engines.use): it answers "[to] text" and keeps the marks it is given.
+  const { describe, it, expect, waitFor } = SlopTest;
+  let W, C;
+  const run = async (id, args) => { const r = await C.exec('translate.ai.' + id, args); if (!r.ok) throw new Error(id + ': ' + r.error); return r.value; };
+  const SRT = '1\n00:00:01,000 --> 00:00:02,500\nGood evening.\n\n2\n00:00:03,000 --> 00:00:05,000\nWelcome to <i>Acme</i> radio.\n';
+
+  describe('Slop Translate: the assistant translates, edits a line and saves', () => {
+    it('prepare() loads the commands: create, add, edit and export, and the app\'s state', async () => {
+      try { localStorage.removeItem('slop-translate.settings'); } catch (e) { /* storage blocked */ }
+      const f = document.getElementById('app');
+      f.src = '../../translate/index.html';
+      await waitFor(() => f.contentDocument && f.contentDocument.body && f.contentDocument.body.classList.contains('ready') && f.contentWindow.SlopCmd, { timeout: 30000 });
+      W = f.contentWindow; C = W.SlopCmd;
+      W.SlopTranslate.engines.use({ id: 'fake', kind: 'test', batch: 4, translate: async (texts, o) => texts.map((s) => '[' + o.to + '] ' + s) });
+      expect(C.get('translate.ai.new-translation')).toBe(null);
+      await C.prepare();
+      for (const t of ['new-translation', 'add-glossary-terms', 'set-languages', 'translate-text', 'swap-languages', 'set-line', 'set-options', 'list-lines', 'export-translation']) expect(!!C.get('translate.ai.' + t)).toBe(true);
+      expect(C.state().app).toBe('Slop Translate');
+    }, { timeout: 40000 });
+
+    it('new_translation with a subtitle file: the times stay, the summary lists the lines', async () => {
+      const r = await run('new-translation', { text: SRT, name: 'radio.srt', from: 'en', to: 'de' });
+      expect(r.lines).toBe(2);
+      expect(r.translated).toBe(2);
+      expect(r.first[1]).toEqual({ src: 'Welcome to <i>Acme</i> radio.', out: '[de] Welcome to <i>Acme</i> radio.' });
+      expect(W.document.getElementById('tl-out').value).toContain('00:00:03,000 --> 00:00:05,000\n[de] Welcome to <i>Acme</i> radio.');
+      expect(C.state().file).toBe('radio.srt');
+    });
+
+    it('add_glossary_terms and translate_text keep a name; set_line changes one cue; a bad language is refused', async () => {
+      expect(await run('add-glossary-terms', { terms: ['Acme', 'evening = Abend'] })).toMatch(/2 terms/);
+      const r = await run('translate-text', {});
+      expect(r.first[0].out).toBe('[de] Good Abend.');
+      await run('set-line', { line: 1, text: 'Guten Abend.' });
+      expect(W.document.getElementById('tl-out').value).toContain('00:00:01,000 --> 00:00:02,500\nGuten Abend.\n');
+      const lines = await run('list-lines', {});
+      expect(lines.total).toBe(2);
+      expect(lines.lines[0]).toEqual({ line: 1, at: '00:00:01', src: 'Good evening.', out: 'Guten Abend.', check: false });
+      const bad = await C.exec('translate.ai.set-languages', { to: 'klingon' });
+      expect(bad.ok).toBe(false);
+    });
+
+    it('export_translation downloads the file, and with_original both languages; the checkpoint puts the texts back', async () => {
+      const got = [];
+      W.SlopUI.download = (blob, name) => got.push({ blob, name });
+      expect(await run('export-translation', { to: 'download' })).toBe('downloaded radio.de.srt.');
+      expect(await run('export-translation', { to: 'download', with_original: true })).toBe('downloaded radio.en+de.srt.');
+      expect((await got[1].blob.text()).split('\n').slice(2, 4)).toEqual(['Guten Abend.', 'Good evening.']);
+      const back = await C.checkpoint();
+      await run('new-translation', { text: 'Hello there, friend.', to: 'sv' });
+      expect(W.document.getElementById('tl-out').value).toBe('[sv] Hello there, friend.');
+      await back();
+      expect(W.document.getElementById('tl-src').value).toBe(SRT);
+    });
+  });
+  SlopTest.run({ name: 'Slop Translate assistant commands' });
+  </script>
+</body>
+</html>

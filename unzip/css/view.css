@@ -1,0 +1,46 @@
+/* Slop Unzip: the view in the middle: the empty page (the drop zone with its picture, steps and sample), the file in
+   hand (a picture on a checkerboard, text, sound, video, a PDF, a folder's summary), the busy bar with Stop and the
+   note of what just happened. Tokens: unzip.css. */
+.uz-view { display: flex; flex-direction: column; gap: 12px; padding: 16px; min-height: 0; }
+.uz-view > * { width: 100%; max-width: 1100px; margin-inline: auto; }
+.uz-back { display: none; align-self: flex-start; width: auto !important; margin-inline: 0 !important; }
+.sf-phone:not(.sf-nolist) .uz-back { display: inline-flex; }
+.uz-drop { border: 1px dashed var(--uz-line); border-radius: var(--uz-radius); padding: 14px; background: var(--uz-panel); }
+.uz-hero { display: grid; place-items: center; padding: 18px 0 6px; color: var(--uz-accent); }
+.uz-hero svg { width: min(260px, 70%); height: auto; }
+.uz-hero .uz-hero-a { color: var(--uz-fg); stroke: var(--uz-fg); }
+
+/* The file in hand */
+.uz-show { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1 1 auto; }
+.uz-vhead { display: grid; gap: 2px; }
+.uz-vname { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+.uz-facts, .uz-vpath { color: var(--uz-dim); font-size: 13px; overflow-wrap: anywhere; }
+.uz-vnote { color: var(--uz-fg); background: var(--uz-panel); border: 1px solid var(--uz-line); border-radius: var(--uz-radius); padding: 12px 14px; max-width: 70ch; }
+.uz-wait { color: var(--uz-dim); }
+.uz-err { border-color: var(--uz-danger); }
+.uz-vacts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.uz-vacts .uz-vnote { flex-basis: 100%; }
+.uz-pic { display: grid; place-items: center; min-height: 220px; border: 1px solid var(--uz-line); border-radius: var(--uz-radius); padding: 10px; overflow: hidden;
+  background: repeating-conic-gradient(color-mix(in srgb, var(--uz-fg) 14%, var(--uz-bg)) 0 25%, color-mix(in srgb, var(--uz-fg) 6%, var(--uz-bg)) 0 50%) 0 0 / 16px 16px; }
+.uz-pic img { max-width: 100%; max-height: min(70vh, 900px); object-fit: contain; display: block; }
+.uz-textw { display: grid; gap: 6px; min-height: 0; }
+.uz-text { margin: 0; padding: 12px 14px; background: var(--uz-panel); color: var(--uz-fg); border: 1px solid var(--uz-line); border-radius: var(--uz-radius);
+  font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 70vh; overflow: auto; tab-size: 4; }
+.uz-text:focus-visible { outline: 2px solid var(--uz-accent); outline-offset: 1px; }
+.uz-media { width: 100%; max-height: 70vh; border-radius: var(--uz-radius); background: var(--uz-panel); }
+audio.uz-media { height: 54px; }
+.uz-pdf { width: 100%; height: min(75vh, 1000px); border: 1px solid var(--uz-line); border-radius: var(--uz-radius); background: var(--uz-panel); }
+.uz-none { display: grid; gap: 10px; }
+.uz-fine { color: var(--uz-dim); font-size: 12.5px; }
+.uz-pass { display: grid; gap: 10px; min-width: min(360px, 80vw); }
+
+/* The busy bar: what runs, how far, and Stop */
+.uz-busy { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--uz-line); border-radius: var(--uz-radius); background: var(--uz-panel); }
+.uz-busy progress { flex: 1 1 160px; height: 8px; accent-color: var(--uz-accent); }
+.uz-busy span { flex: 1 1 100%; order: -1; font-size: 13px; overflow-wrap: anywhere; }
+.uz-note { color: var(--uz-dim); font-size: 13px; }
+.uz-note:empty { display: none; }
+
+/* Phones: the view under the header, the panel a bottom sheet whose foot stays */
+.sf-phone .uz-view { padding: 12px 16px calc(16px + var(--sf-foot-h, 0px)); }
+.sf-phone .uz-pic img { max-height: 55vh; }

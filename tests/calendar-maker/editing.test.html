@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Calendar Maker: undo and redo, pictures by month, links, two tabs, the phone's Back, the assistant's page settings</title>
+  <!-- Covers: calendar-maker/js/app/state.js, calendar-maker/js/app/keep.js, calendar-maker/js/app/photos.js, calendar-maker/js/app/share.js,
+       calendar-maker/js/app/url.js, calendar-maker/js/app/main.js, calendar-maker/js/app/countries.js, calendar-maker/js/commands.js,
+       calendar-maker/js/ai-commands.js -->
+  <style>body { margin: 0; background: #111; }</style>
+</head>
+<body>
+<script src="../harness.js"></script>
+<script>
+const { describe, it, expect, waitFor, sleep } = SlopTest;
+let f = null;
+const W = () => f.contentWindow, D = () => f.contentDocument, q = (s) => D().querySelector(s), qa = (s) => [...D().querySelectorAll(s)];
+const app = () => W().CalApp, button = (text) => qa('button').find((b) => b.textContent === text);
+const clear = () => new Promise((res) => { for (const k of Object.keys(localStorage)) if (k.includes('calendar-maker')) localStorage.removeItem(k); const r = indexedDB.deleteDatabase('slop-session'); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+
+async function frame(hash = '', width = 1280) {
+  const n = document.createElement('iframe');
+  n.style.cssText = `width:${width}px;height:800px;border:0;display:block`;
+  n.src = '../../calendar-maker/index.html' + hash;
+  document.body.append(n);
+  await waitFor(() => n.contentWindow && n.contentWindow.CalApp && n.contentWindow.CalApp.ready, { timeout: 40000 });
+  return n;
+}
+async function open(hash, { keep = false, width } = {}) {
+  if (f) { await app().keep.flush(); f.remove(); }
+  if (!keep) await clear();
+  f = await frame(hash, width);
+}
+const closed = () => waitFor(() => !q('.sui-back'), { timeout: 10000 });
+const picture = async (w, h, colour = '#a33') => { const c = D().createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = colour; x.fillRect(0, 0, w, h); const b = await new Promise((res) => c.toBlob(res, 'image/png')); return new (W().File)([b], colour.slice(1) + '.png', { type: 'image/png' }); };
+
+describe('Editing a calendar', () => {
+  it('a tap on a month takes a picture for it; it can be moved, placed in its frame, removed, and all of it undone and redone', async () => {
+    await open('#year=2027&layout=month');
+    W().SlopIntake.pickFiles = async () => [await picture(400, 900)];
+    q('.cm-photos [data-month="5"]').click();
+    await waitFor(() => app().photos[5], { timeout: 20000 });
+    expect(app().photos[0]).toBe(undefined);
+    expect(app().design.photo).toBe('top');
+    expect(app().photoSpot(app().photos[5], 210, 150).y).toBe(0.3);   // an upright picture keeps the faces
+    await waitFor(() => q('#cm-note').textContent.includes('June'), { timeout: 20000 });   // small for A4
+    q('.cm-photos [data-month="5"] .cm-photo-open').click();
+    const box = await waitFor(() => q('.cm-crop'));
+    box.dispatchEvent(new (W().KeyboardEvent)('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(app().photos[5].at.y).toBeLessThan(0.3);
+    const to = q('.cm-dlg select'); to.value = '0'; to.dispatchEvent(new (W().Event)('change'));
+    expect([!!app().photos[0], !!app().photos[5]].join()).toBe('true,false');
+    q('.cm-photos [data-month="0"] .cm-x').click();
+    await waitFor(() => !app().photos[0]);
+    q('#cm-undo').click();
+    expect(!!app().photos[0]).toBe(true);
+    q('#cm-redo').click();
+    expect(!!app().photos[0]).toBe(false);
+    q('#cm-undo').click();
+  }, { timeout: 90000 });
+
+  it('pictures and where they show are there after a reload', async () => {
+    const at = app().photos[0].at;
+    await open('', { keep: true });
+    expect(app().photos[0].at).toEqual(at);
+  }, { timeout: 60000 });
+
+  it('a link over a kept calendar can be undone, and brings no surprise on a plain reload', async () => {
+    app().set({ layout: 'list', theme: 'night', columns: ['Anna', 'Ben', 'Cleo'], title: 'Our home' });
+    await open('#year=2027&layout=year&countries=US&cols=1', { keep: true });
+    expect([app().design.layout, app().design.countries[0].cc].join()).toBe('year,US');
+    expect(q('.sui-toast').classList.contains('sui-show')).toBe(true);
+    q('#cm-undo').click();
+    expect([app().design.layout, app().design.theme, app().design.columns.join(' ')].join()).toBe('list,night,Anna Ben Cleo');
+    await open('', { keep: true });
+    expect(app().canUndo()).toBe(false);
+    expect(app().design.layout).toBe('list');
+  }, { timeout: 90000 });
+
+  it('a saved design brings its pictures back on another visit, and opening it is one step of Undo', async () => {
+    let file = null;
+    const real = W().SlopUI.download;
+    W().SlopUI.download = (b, n) => { file = new (W().File)([b], n, { type: b.type }); };
+    await app().setPhoto(3, await picture(300, 200, '#1188aa'), { at: { x: 0.25, y: 1 } });
+    const count = app().photos.filter(Boolean).length;
+    await app().out.saveDesign();
+    W().SlopUI.download = real;
+    expect(file.name).toMatch(/\.calendar\.zip$/);
+    app().clearPhotos(); app().set({ title: 'Another' });
+    await W().SlopIntake.take([file], { to: 'calendar-maker' });
+    await waitFor(() => app().photos.filter(Boolean).length === count, { timeout: 20000 });
+    expect(app().photos[3].at).toEqual({ x: 0.25, y: 1 });
+    await sleep(100);
+    app().undo();
+    expect([app().design.title, app().photos.filter(Boolean).length].join()).toBe('Another,0');
+    app().redo();
+  }, { timeout: 60000 });
+
+  it('a change in one tab shows in the other, which then keeps it', async () => {
+    const other = await frame('');
+    other.contentWindow.CalApp.dates.add([{ date: '2027-05-01', text: 'From the other tab' }]);
+    await waitFor(() => app().design.events.some((e) => e.text === 'From the other tab'), { timeout: 10000 });
+    app().set({ theme: 'sage' });
+    await app().keep.flush();
+    await waitFor(() => other.contentWindow.CalApp.design.theme === 'sage', { timeout: 10000 });
+    expect(other.contentWindow.CalApp.design.events.length).toBe(1);
+    other.remove();
+  }, { timeout: 60000 });
+
+  it('Back closes the large page, not the design before it', async () => {
+    app().set({ layout: 'month' });
+    await sleep(900);
+    app().set({ layout: 'year' });
+    await waitFor(() => qa('.cm-card').length === 1, { timeout: 20000 });
+    q('.cm-card').click();
+    await waitFor(() => q('.cm-viewer'));
+    W().history.back();
+    await waitFor(() => !q('.sui-back:not(.sui-out)'), { timeout: 10000 });
+    await sleep(200);
+    expect(app().design.layout).toBe('year');
+  }, { timeout: 60000 });
+
+  it('what is typed counts for Ctrl+S; an empty search says so; a new design keeps the holidays of home', async () => {
+    const title = qa('.cm-panel .sf-field').find((x) => x.textContent === 'Title').querySelector('input');
+    title.focus(); title.value = 'The Smiths';
+    let name = '';
+    const real = W().SlopUI.download;
+    W().SlopUI.download = (b, n) => { name = n; };
+    W().SlopCmd.get('calendar-maker.save').run();
+    await waitFor(() => name, { timeout: 20000 });   // with pictures it is packed first
+    W().SlopUI.download = real;
+    expect(name).toMatch(/^the-smiths-/);
+    app().set({ countries: [{ cc: 'SE' }] });
+    Object.defineProperty(W().navigator, 'language', { value: 'nb-NO', configurable: true });   // home is where the browser says
+    app().countries.pick();
+    const search = await waitFor(() => q('.cm-pick input[type="search"]'), { timeout: 20000 });
+    const type = (v) => { search.value = v; search.dispatchEvent(new (W().Event)('input')); };
+    type('midsommardag');
+    await waitFor(() => q('.cm-regions').textContent.includes('26'), { timeout: 10000 });
+    type('zzzz');
+    await waitFor(() => q('.cm-pick [role="status"]').textContent.includes('zzzz') && !q('.cm-pick [role="status"]').hidden);
+    q('.cm-dlg .sui-foot .sui-btn').click();
+    await closed();
+    q('#cm-bar .sab-more-btn').click();
+    qa('.sab-menu button, .sab-menu [role="menuitem"]').find((b) => b.textContent.includes('New design')).click();
+    await waitFor(() => q('.sui-dlg .sui-foot .sui-btn:last-child'));
+    q('.sui-dlg .sui-foot .sui-btn:last-child').click();
+    await waitFor(() => app().design.title === '' && app().design.countries.map((c) => c.cc).join() === 'NO', { timeout: 10000 });
+    app().undo();
+    expect([app().design.title, app().design.countries[0].cc].join()).toBe('The Smiths,SE');
+  }, { timeout: 60000 });
+
+  it('the page says when a country\'s holidays are not known for the year, and for which years they are', async () => {
+    app().set({ layout: 'month', year: 2029, countries: [{ cc: 'LK' }] });
+    await waitFor(() => /Sri Lanka.*2027/.test(q('#cm-note').textContent), { timeout: 20000 });
+    app().set({ year: 2027, countries: [{ cc: 'SE' }] });
+    await waitFor(() => !q('#cm-note').textContent.includes('Sri Lanka'), { timeout: 20000 });
+  }, { timeout: 60000 });
+
+  it('the watermark starts empty, never with words of ours', async () => {
+    app().set({ title: '' });
+    await app().watermarkUI.set(true);
+    expect(app().watermark.spec.layers[0].text).toBe('');
+    await app().watermarkUI.set(false);
+  }, { timeout: 60000 });
+
+  it('the assistant reaches the page settings, clears a title, and refuses what it cannot do', async () => {
+    await W().SlopCmd.prepare();
+    const run = (tool, args) => W().SlopCmd.get('calendar-maker.ai.' + tool).run(args);
+    await run('set-page', { week_start: 'monday', week_numbers: 'iso', second_date: 'hebrew', bleed_mm: '3', crop_marks: true, own_size_mm: '300 x 200', notes: true });
+    const d = app().design;
+    expect([d.weekStart, d.weekNums, d.second, d.bleed, d.marks, d.custom.w, d.custom.h, d.notes].join()).toBe('1,iso,hebrew,3,true,300,200,true');
+    await run('new-calendar', { title: 'X', language: 'Swedish' });
+    expect(app().design.lang).toBe('sv');
+    await run('new-calendar', { title: '' });
+    expect(app().design.title).toBe('');
+    await run('add-dates', { dates: '2027-03-02 Alva yearly' });
+    const why = async (tool, args) => { try { await run(tool, args); return ''; } catch (e) { return e.message; } };
+    expect(await why('new-calendar', { language: 'Klingonish' })).toMatch(/Unknown language/);
+    expect(await why('remove-dates', { names: 'Nobody' })).toMatch(/Alva/);
+    await run('remove-dates', { names: 'alva' });
+    expect(app().design.events.some((e) => e.text === 'Alva')).toBe(false);
+  }, { timeout: 60000 });
+
+  it('390 px: the sections are a tap away, and what is tapped is large enough', async () => {
+    await open('', { width: 390 });
+    button('Settings').click();
+    const row = await waitFor(() => q('.cm-jump'));
+    expect(W().getComputedStyle(row).display).toBe('block');
+    const close = q('.ssh-x').getBoundingClientRect(), names = q('.cm-jump-row').getBoundingClientRect();
+    expect(names.right).toBeLessThanOrEqual(close.left);   // never under the sheet's own buttons
+    [...q('.cm-jump-row').children].find((b) => b.textContent === 'Pictures').click();
+    await waitFor(() => { const r = q('.cm-photos').getBoundingClientRect(); return r.top > 0 && r.top < 800; }, { timeout: 10000 });
+  }, { timeout: 60000 });
+});
+SlopTest.run({ name: 'Slop Calendar Maker: editing' });
+</script>
+</body>
+</html>

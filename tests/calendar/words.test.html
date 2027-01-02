@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Calendar · the words in the views come from the tables: "N more", all day, has events, the panes and the colours (in Swedish)</title>
+  <!-- Covers: calendar/js/ui/month.js, calendar/js/ui/chip.js, calendar/js/ui/year.js, calendar/js/ui/split.js, calendar/js/ui/editor.js, calendar/js/ui/ics-ui.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 13px system-ui; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, run } = SlopTest;
+  const before = localStorage.getItem('slop-profile');
+  localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: 'sv' } } }));
+  const cal = document.createElement('iframe');
+  cal.style.cssText = 'width:1100px;height:760px;border:0;position:fixed;left:0;top:0;background:#111';
+  cal.src = '../../calendar/index.html#month';
+  document.body.append(cal);
+  const cw = () => cal.contentWindow, cd = () => cal.contentDocument;
+  const booted = () => cw() && cw().SlopCal && cw().SlopCal.state && cd().getElementById('cBoot') && cd().getElementById('cBoot').hidden && cd().documentElement.lang === 'sv';
+  const app = () => cw().SlopCal.app;
+  let today;
+
+  describe('Calendar in Swedish: the words of the views', () => {
+    it('a day with five events shows "2 till", and an all-day chip is read as "heldag"', async () => {
+      await waitFor(booted, { timeout: 30000 });
+      await cw().SlopI18n.ready();
+      const T = cw().SlopTime, zone = cw().SlopCal.state.zone;
+      today = T.todayIn(zone);
+      const at = (h) => T.dayTimeToUtc(today, `${String(h).padStart(2, '0')}:00`, zone);
+      for (let h = 8; h < 12; h++) await cw().SlopData.store.put('events', { title: 'Möte ' + h, allDay: false, start: at(h), end: at(h) + 1800000, tz: zone, color: 'blue', kind: 'event' });
+      // an all-day event is stored by its days (startDay/endDay), so it goes through SlopEvents.save like the editor's
+      const allDay = await cw().SlopEvents.save({ title: 'Semester', allDay: true, startDay: today, endDay: today, tz: zone, color: 'green', kind: 'event', freq: 'none' });
+      expect(allDay.ok).toBe(true);
+      await app().setView('month');
+      const cell = () => cd().querySelector(`.mo-cell[data-day="${today}"]`);
+      await waitFor(() => cell() && cell().querySelector('.mo-more') && cell().querySelectorAll('.mo-chip').length === 3, { timeout: 8000 });
+      expect(cell().querySelector('.mo-more').textContent).toBe('2 till');
+      await app().setView('day');
+      const chip = await waitFor(() => [...cd().querySelectorAll('.chip')].find((c) => c.textContent.includes('Semester')), { timeout: 8000 });
+      expect(chip.getAttribute('aria-label')).toBe('Semester, heldag');
+    });
+
+    it('a busy day in the year view says "har händelser"', async () => {
+      await app().setView('year');
+      const day = await waitFor(() => cd().querySelector(`.yr-d[data-day="${today}"]`), { timeout: 8000 });
+      expect(day.getAttribute('aria-label')).toContain('har händelser');
+    });
+
+    it('the split view names its panes in Swedish', async () => {
+      await app().setView('split');
+      const pane = await waitFor(() => cd().querySelector('.sp-pane[data-pane="month"]'), { timeout: 8000 });
+      expect(pane.getAttribute('aria-label')).toBe('Ruta: Månad');
+    });
+
+    it('the editor lists the colours in Swedish', async () => {
+      app().newAt(today, 9 * 60);
+      const sel = await waitFor(() => cd().getElementById('evColor'), { timeout: 8000 });
+      const names = [...sel.options].map((o) => o.textContent);
+      expect(names).toContain('Blå');
+      expect(names).toContain('Grå');
+      expect(names).not.toContain('blue');
+      if (before === null) localStorage.removeItem('slop-profile'); else localStorage.setItem('slop-profile', before);
+    });
+  });
+
+  run({ name: 'Calendar · words in Swedish' });
+  </script>
+</body>
+</html>

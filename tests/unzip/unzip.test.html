@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Unzip tests</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The real page runs in the iframe. Each test drives it as a person does (the sample button, clicks on rows, keys on
+       the tree, the panel's buttons, files handed to the shared intake) and reads the page's own DOM and outputs. -->
+  <iframe id="app" src="about:blank"></iframe>
+  <script src="../harness.js"></script>
+  <script src="fixtures.js"></script>
+  <script src="helpers.js"></script>
+  <script>
+  // Covers: unzip/js/main.js, unzip/js/actions.js, unzip/js/docs.js, unzip/js/tabs.js, unzip/js/tree-view.js, unzip/js/tree-keys.js
+  // Covers: unzip/js/preview.js, unzip/js/panel.js, unzip/js/extract.js, unzip/js/save.js, unzip/js/menu.js, unzip/js/sample.js
+  // Covers: unzip/js/pack.js, unzip/js/util.js, unzip/js/archive.js, unzip/js/commands.js, unzip/js/ai-commands.js
+  // Covers: unzip/js/engine/client.js, unzip/js/engine/worker.js, unzip/js/core/zip-aes.js
+  const { describe, it, expect, waitFor, sleep, topDialog } = SlopTest;
+  const H = UZTest;
+
+  describe('Slop Unzip: open, look, extract', () => {
+    it('opens empty: the drop zone explains it, with a sample; the panel offers Open', async () => {
+      const W = await H.open();
+      expect(H.q('#uz-main').classList.contains('sf-nolist')).toBe(true);
+      expect(H.q('#uz-drop').hidden).toBe(false);
+      expect(H.q('#uz-drop').textContent).toContain('Drop a ZIP, RAR, 7z or TAR here');
+      expect(H.q('#uz-drop').textContent).toContain('Look inside: folders, pictures, text and sound');
+      expect(!!H.button(H.q('#uz-drop'), 'Try it with a sample')).toBe(true);
+      expect(H.q('#uz-open').textContent).toContain('Open');
+      expect(W.SlopCmd.get('unzip.main').keys).toContain('Ctrl+Enter');
+    }, { timeout: 30000 });
+
+    it('the sample: a tree with its one top folder open, text and pictures shown, the facts in the panel', async () => {
+      await H.sample();
+      expect(H.names().slice(0, 4)).toEqual(['Sample trip', 'Notes', 'Photos', 'README.md']);
+      expect(H.q('#uz-count').textContent).toContain('6 files');
+      expect(H.q('#uz-panel').textContent).toContain('ZIP');
+      H.row('README.md').click();
+      await waitFor(() => H.q('.uz-text') && H.q('.uz-text').textContent.startsWith('# Sample trip'));
+      H.row('Photos').click();
+      await waitFor(() => H.names().includes('Sample sunset.jpg'));
+      H.row('Sample sunset.jpg').click();
+      await waitFor(() => { const i = H.q('.uz-pic img'); return i && i.complete && i.naturalWidth > 0; }, { timeout: 15000 });
+      expect(H.q('#uz-panel').textContent).toContain('Sample sunset.jpg');
+    }, { timeout: 40000 });
+
+    it('keys: Up and Down move, Space ticks, Ctrl+A ticks all, Escape clears; the main button follows', async () => {
+      H.q('#uz-tree').focus();
+      H.key('Home');
+      expect(H.current()).toBe('Sample trip');
+      H.key('ArrowDown'); H.key('ArrowDown'); H.key('ArrowDown');
+      expect(H.current()).toBe('Sample forest.jpg');
+      expect(H.q('#uz-extract').textContent).toBe('Extract all 6 files');
+      H.key(' ');
+      await waitFor(() => H.q('#uz-extract').textContent === 'Extract 1 ticked');
+      expect(H.row('Sample forest.jpg').getAttribute('aria-selected')).toBe('true');
+      H.key('a', { ctrlKey: true });
+      await waitFor(() => H.q('#uz-extract').textContent === 'Extract 6 ticked');
+      expect(H.q('#uz-all').checked).toBe(true);
+      H.key('Escape');
+      await waitFor(() => H.q('#uz-extract').textContent === 'Extract all 6 files');
+      H.key('ArrowLeft');
+      expect(H.current()).toBe('Photos');
+      H.key('ArrowLeft');
+      expect(H.names()).not.toContain('Sample sunset.jpg');
+    }, { timeout: 30000 });
+
+    it('find: the matching files, flat, with their folder', async () => {
+      H.type('#uz-find', 'budget');
+      await waitFor(() => H.names().length === 1);
+      expect(H.names()).toEqual(['Budget.csv']);
+      expect(H.q('#uz-count').textContent).toContain('1 found');
+      expect(H.q('.uz-row .uz-where').textContent).toContain('Sample trip/Notes');
+      H.type('#uz-find', '');
+      await waitFor(() => H.names().length > 1);
+    }, { timeout: 20000 });
+
+    it('Download as ZIP copies the entries as they are; Extract writes them into the folder chosen, folders kept', async () => {
+      const got = H.catchDownloads();
+      H.q('#uz-zip').click();
+      await waitFor(() => got.length === 1, { timeout: 20000 });
+      expect(got[0].name).toBe('Sample trip.zip');
+      const z = await H.W().SlopUnzip.zip.list(got[0].blob);
+      expect(z.entries.filter((e) => !e.dir).map((e) => e.name).sort()).toEqual(['Sample trip/Notes/Budget.csv', 'Sample trip/Notes/Packing list.txt',
+        'Sample trip/Photos/Sample forest.jpg', 'Sample trip/Photos/Sample mountains.jpg', 'Sample trip/Photos/Sample sunset.jpg', 'Sample trip/README.md']);
+      const disk = H.fakeDisk();
+      H.q('#uz-extract').click();
+      await waitFor(() => disk.files.size === 6 && [...disk.files.values()].every(Boolean), { timeout: 20000 });
+      expect([...disk.files.keys()].sort()[0]).toBe('Sample trip/Notes/Budget.csv');
+      expect(await disk.files.get('Sample trip/Notes/Budget.csv').text()).toContain('Hostel (3 nights),126');
+      await waitFor(() => H.q('#uz-note').textContent.includes('Extracted 6 files'));
+      H.q('#uz-extract').click();   // again: the files are there, "Keep both" (the default) writes a copy beside each
+      await waitFor(() => disk.files.size === 12 && [...disk.files.values()].every(Boolean), { timeout: 20000 });
+      expect(disk.files.has('Sample trip/README (2).md')).toBe(true);
+    }, { timeout: 60000 });
+
+    it('without folder access: it asks, then downloads the files one after another', async () => {
+      const got = H.catchDownloads();
+      H.W().showDirectoryPicker = undefined;
+      H.q('#uz-extract').click();
+      const dlg = await waitFor(() => topDialog(H.doc()));
+      expect(dlg.textContent).toContain('Download 6 files?');
+      H.button(dlg, 'Download 6 files').click();
+      await waitFor(() => got.length === 6, { timeout: 20000 });
+      expect(got.map((x) => x.name)).toContain('Budget.csv');
+    }, { timeout: 40000 });
+  });
+
+  describe('Slop Unzip: every reader', () => {
+    it('a TAR.GZ with Unicode and long names opens in a second tab; tabs switch and close', async () => {
+      await H.open();
+      await H.sample();
+      await H.take('paxtgz', 'photos.tar.gz');
+      await waitFor(() => H.names().includes('räksmörgås'));
+      expect(H.qa('#uz-tabs [role=tab]').length).toBe(2);
+      expect(H.q('#uz-tabs [role=tablist]').classList.contains('spt-tabs')).toBe(true);   // the shared strip (shared/doctabs/pane-tabs.js)
+      expect(H.q('#uz-panel').textContent).toContain('TAR.GZ');
+      H.row('räksmörgås').click();
+      await waitFor(() => H.names().includes('日本語.txt'));
+      H.row('日本語.txt').click();
+      await waitFor(() => H.q('.uz-text') && H.q('.uz-text').textContent === 'こんにちは');
+      H.qa('#uz-tabs .spt-name')[0].click();
+      await waitFor(() => H.names().includes('Sample trip'));
+      const tabKey = (k) => { const n = H.q('#uz-tabs .spt-name[aria-selected=true]'); n.dispatchEvent(new n.ownerDocument.defaultView.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); };
+      tabKey('End');   // the app's keys on the shared strip: End, Home
+      await waitFor(() => H.names().includes('räksmörgås') && H.q('#uz-tabs .spt-name[aria-selected=true]') === H.qa('#uz-tabs .spt-name')[1]);
+      tabKey('Home');
+      await waitFor(() => H.names().includes('Sample trip') && H.q('#uz-tabs .spt-name[aria-selected=true]') === H.qa('#uz-tabs .spt-name')[0]);
+      H.qa('#uz-tabs .spt-x')[1].click();
+      await waitFor(() => H.q('#uz-tabs').hidden);
+    }, { timeout: 40000 });
+
+    it('RAR 4, RAR 5 and 7z open with the engine (libarchive in WebAssembly, in a worker); a 7z becomes a ZIP', async () => {
+      await H.take('rar4', 'test.rar');
+      await waitFor(() => H.names().includes('testdir'), { timeout: 30000 });
+      expect(H.q('#uz-panel').textContent).toContain('RAR');
+      H.row('test.txt').click();
+      await waitFor(() => H.q('.uz-text') && H.q('.uz-text').textContent.length === 20, { timeout: 20000 });
+      await H.take('rar5', 'test5.rar');
+      await waitFor(() => H.names().includes('test.bin'), { timeout: 20000 });
+      expect(H.row('test.bin').querySelector('.uz-size').textContent).toBe('1.2 KB');
+      await H.take('sevenLzma2', 'file.7z');
+      await waitFor(() => H.names().includes('file1'), { timeout: 20000 });
+      expect(H.q('#uz-panel').textContent).toContain('7z');
+      const got = H.catchDownloads();
+      H.q('#uz-zip').click();
+      await waitFor(() => got.length === 1, { timeout: 20000 });
+      const z = await H.W().SlopUnzip.zip.list(got[0].blob);
+      expect(z.entries.map((e) => [e.name, e.size])).toEqual([['file1', 2844]]);
+    }, { timeout: 60000 });
+
+    it('an encrypted 7z lists, and says in plain words why a file does not open', async () => {
+      await H.take('sevenEnc', 'locked.7z');
+      await waitFor(() => H.names().includes('bar.txt'), { timeout: 20000 });
+      H.row('bar.txt').click();
+      await waitFor(() => H.q('.uz-err'), { timeout: 20000 });
+      expect(H.q('.uz-err').textContent).toContain('encrypted');
+    }, { timeout: 30000 });
+
+    it('a ZIP with a password (ZipCrypto, then AES-256) asks for it, says when it is wrong, and opens with the right one', async () => {
+      await H.take('tradEnc', 'secret.zip');
+      await waitFor(() => H.names().includes('bar.txt'));
+      expect(H.q('#uz-panel').textContent).toContain('protected with a password');
+      H.row('bar.txt').click();
+      let dlg = await waitFor(() => topDialog(H.doc()));
+      expect(dlg.textContent).toContain('bar.txt is protected with a password.');
+      H.typeIn(dlg.querySelector('input[type=password]'), 'invalid_pass');
+      H.button(dlg, 'Open').click();
+      await waitFor(() => { const d = topDialog(H.doc()); return d && d !== dlg && d.textContent.includes('did not open'); });
+      dlg = topDialog(H.doc());
+      H.typeIn(dlg.querySelector('input[type=password]'), '12345678');
+      H.button(dlg, 'Open').click();
+      await waitFor(() => H.q('.uz-text') && H.q('.uz-text').textContent.length === 495, { timeout: 20000 });
+      await H.take('aes256', 'aes.zip');   // WinZip AES-256: the keys by PBKDF2 (Web Crypto), the data by AES in counter mode
+      await waitFor(() => H.names().includes('README'));
+      H.row('README').click();
+      dlg = await waitFor(() => topDialog(H.doc()));
+      H.typeIn(dlg.querySelector('input[type=password]'), 'password');
+      H.button(dlg, 'Open').click();
+      await waitFor(() => H.q('.uz-text') && H.q('.uz-text').textContent.length === 6818, { timeout: 20000 });
+    }, { timeout: 40000 });
+
+    it('errors in plain words: a cut-short ZIP, a Zstandard file', async () => {
+      const W = H.W(), enc = new TextEncoder();
+      let r = await W.SlopIntake.take([new W.File([enc.encode('PK\u0003\u0004 this zip ends too soon')], 'broken.zip')], { to: 'unzip' });
+      expect(r.skipped[0].reason).toContain('broken.zip is not a complete ZIP file');
+      r = await W.SlopIntake.take([new W.File([new Uint8Array([0x28, 0xb5, 0x2f, 0xfd, 1, 2, 3])], 'data.zst')], { to: 'unzip' });
+      expect(r.skipped[0].reason).toContain('Zstandard');
+    }, { timeout: 20000 });
+  });
+
+  describe('Slop Unzip: a new ZIP', () => {
+    it('files go into a new ZIP with their folders; Delete takes one out, Undo puts it back; Make ZIP downloads it', async () => {
+      const W = await H.open(), enc = new TextEncoder();
+      const photo = new W.File([new Uint8Array(3000).fill(7)], 'x.jpg', { type: 'image/jpeg' });
+      photo.slopPath = 'Trip/pics/x.jpg';
+      await W.SlopIntake.take([new W.File(['A text that repeats. '.repeat(50)], 'a.txt', { type: 'text/plain' }), photo, new W.File(['# Notes'], 'b.md')], { to: 'unzip' });
+      await waitFor(() => H.q('#uz-tabs .is-pack .spt-name') && H.q('#uz-tabs .is-pack .spt-name').textContent === 'New ZIP (3)');
+      expect(H.names()).toEqual(['Trip', 'pics', 'x.jpg', 'a.txt', 'b.md']);
+      expect(H.q('#uz-make').textContent).toBe('Make ZIP');
+      H.row('a.txt').click();
+      H.q('#uz-tree').focus();
+      H.key('Delete');
+      await waitFor(() => !H.names().includes('a.txt'));
+      expect(H.q('#uz-tabs .is-pack .spt-name').textContent).toBe('New ZIP (2)');
+      await W.SlopUnzip.actions.undo();
+      await waitFor(() => H.names().includes('a.txt'));
+      const got = H.catchDownloads();
+      H.q('#uz-make').click();
+      await waitFor(() => got.length === 1, { timeout: 20000 });
+      expect(got[0].name).toBe('Archive.zip');
+      const z = await W.SlopUnzip.zip.list(got[0].blob);
+      expect(z.entries.map((e) => [e.name, e.methodName])).toEqual([['a.txt', 'Deflate'], ['Trip/pics/x.jpg', 'Store'], ['b.md', 'Store']]);
+      const back = await new W.Response(await W.SlopUnzip.zip.open(got[0].blob, z.entries[0])).text();
+      expect(back).toBe('A text that repeats. '.repeat(50));
+    }, { timeout: 40000 });
+  });
+
+  describe('Slop Unzip: phone, language, assistant', () => {
+    it('phone: the tree is the page, a file opens over it, the closed sheet keeps Extract all in reach', async () => {
+      await H.open({ width: 390, height: 780 });
+      await H.sample();
+      const W = H.W();
+      expect(W.SlopUnzip.main.frame().isPhone()).toBe(true);
+      H.row('README.md').click();
+      await waitFor(() => H.q('#uz-main').classList.contains('sf-viewing'));
+      expect(H.q('#uz-back').offsetParent !== null).toBe(true);
+      const b = H.q('#uz-extract').getBoundingClientRect();
+      expect(b.top >= 0 && b.bottom <= W.innerHeight + 1 && b.width > 0).toBe(true);
+      expect(H.doc().documentElement.scrollWidth <= W.innerWidth).toBe(true);
+      H.q('#uz-back').click();
+      await waitFor(() => !H.q('#uz-main').classList.contains('sf-viewing'));
+    }, { timeout: 40000 });
+
+    it('Swedish: the page, the tree and the panel, with no key showing; English again live', async () => {
+      const W = await H.open({ lang: 'sv' });
+      expect(H.q('#uz-find').getAttribute('placeholder')).toBe('Sök i arkivet');
+      await H.sample('Prova ett exempel');
+      await waitFor(() => H.q('#uz-extract') && H.q('#uz-extract').textContent === 'Extrahera alla 6 filer');
+      expect(/(^|[\s(“"'«”])(unzip|ui|menu)\.[a-z0-9_]+\.[a-z0-9_.]*[a-z0-9_]/.test(H.visible())).toBe(false);
+      W.SlopI18n.set('en');
+      await waitFor(() => H.q('#uz-extract').textContent === 'Extract all 6 files', { timeout: 20000 });
+      expect(H.q('#uz-find').getAttribute('placeholder')).toBe('Find in the archive');
+      localStorage.removeItem('slop-profile'); SlopTest.english();
+    }, { timeout: 40000 });
+
+    it('the assistant: lists the files, ticks by pattern, reads a text, adds a text file to a new ZIP', async () => {
+      const W = await H.open(), C = W.SlopCmd;
+      await H.sample();
+      await C.prepare();
+      const run = async (id, args) => { const r = await C.exec('unzip.ai.' + id, args); if (!r.ok) throw new Error(id + ': ' + r.error); return r.value; };
+      expect((await run('list-entries', {})).length).toBe(6);
+      expect((await run('tick-files', { pattern: '*.jpg' })).ticked).toBe(3);
+      expect((await run('get-file-text', { path: 'Sample trip/Notes/Packing list.txt' })).text).toContain('Rain jacket');
+      const s = await run('add-text-file', { path: 'notes/hi.txt', text: 'hi' });
+      expect(s.kind).toBe('new ZIP');
+      expect(s.files).toBe(1);
+      expect(C.state().tabs.length).toBe(2);
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Unzip' });
+  </script>
+</body>
+</html>

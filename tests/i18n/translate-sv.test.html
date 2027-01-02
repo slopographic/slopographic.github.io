@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Translate in Swedish</title>
+  <!-- Covers: translate/i18n/index.js, translate/i18n/sv/app.js, translate/i18n/sv/panel.js, translate/index.html, translate/js/view.js, translate/js/panel.js, translate/js/engine-ui.js, translate/js/commands.js, translate/js/main.js -->
+  <style>body { margin: 0; background: #111; color: #eee; font: 12px system-ui; } iframe { width: 1280px; height: 800px; border: 0; display: block; }</style>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, beforeEach, afterEach, expect, waitFor } = SlopTest;
+  const frames = [];
+  function open(lang) {
+    if (lang) localStorage.setItem('slop-profile', JSON.stringify({ v: 1, data: { lang: { mode: lang } } }));
+    const f = document.createElement('iframe');
+    f.src = '../../translate/index.html';
+    document.body.append(f);
+    frames.push(f);
+    return waitFor(() => { try { const W = f.contentWindow; return W.SlopTranslate.app && W.document.body.classList.contains('ready') && W.document.getElementById('tl-run'); } catch (e) { return false; } }, { timeout: 30000 }).then(() => f);
+  }
+  const KEY = /(^|[\s(“"'«”])(translate|ui|menu|shell|nav)\.[a-z0-9_]+\.?[a-zA-Z0-9_.]*[a-zA-Z0-9_]/;
+  function visible(doc) {
+    const out = [doc.body.innerText];
+    for (const el of doc.querySelectorAll('[title], [aria-label], [placeholder]')) out.push(el.getAttribute('title') || '', el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '');
+    return out.join('\n');
+  }
+
+  describe('Slop Translate in Swedish', () => {
+    beforeEach(() => { localStorage.clear(); });
+    afterEach(() => { frames.splice(0).forEach((f) => f.remove()); localStorage.clear(); });
+
+    it('the page, the panel and the language names are Swedish, To starts on Swedish, and no key shows', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      expect(doc.documentElement.getAttribute('lang')).toBe('sv');
+      expect(doc.getElementById('tl-run').textContent).toBe('Översätt');
+      expect(doc.querySelector('#tl-empty [data-sample="srt"]').textContent).toBe('Filmundertexter (.srt)');
+      expect(doc.getElementById('tl-to').value).toBe('sv');
+      expect(doc.querySelector('#tl-from option[value="auto"]').textContent).toBe('Identifiera språk');
+      expect(doc.querySelector('#tl-to option[value="de"]').textContent).toBe('Tyska');
+      expect(doc.querySelector('#tl-view [data-view="lines"]').textContent).toBe('Rad för rad');
+      const titles = W.SlopCmd.list().filter((c) => c.id.startsWith('translate.') && !c.hidden).map((c) => c.title);
+      expect(titles).toContain('Byt plats på språken');
+      expect(KEY.test(visible(doc))).toBe(false);
+    }, { timeout: 40000 });
+
+    it('switching to English live switches back, the language names too', async () => {
+      const f = await open('sv'), doc = f.contentDocument, W = f.contentWindow;
+      W.SlopI18n.set('en');
+      await waitFor(() => doc.getElementById('tl-run').textContent === 'Translate' && doc.querySelector('#tl-to option[value="de"]').textContent === 'German', { timeout: 20000 });
+      expect(doc.querySelector('#tl-view [data-view="lines"]').textContent).toBe('Line by line');
+      expect(doc.getElementById('tl-src').getAttribute('placeholder')).toBe('Type or paste text here, or drop a .txt, .md, .srt or .vtt file.');
+    }, { timeout: 40000 });
+  });
+  SlopTest.run({ name: 'Slop Translate in Swedish' });
+  </script>
+</body>
+</html>

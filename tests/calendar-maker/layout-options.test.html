@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Calendar Maker: the cover, the week without dates and months per page, from the panel to the page</title>
+  <!-- Covers: calendar-maker/js/app/panel.js, calendar-maker/js/layouts/names.js, calendar-maker/js/layouts/month.js, calendar-maker/js/layouts/week.js -->
+  <style>body { margin: 0; background: #111; }</style>
+</head>
+<body>
+<script src="../harness.js"></script>
+<script>
+const { describe, it, expect, waitFor } = SlopTest;
+let f = null;
+const W = () => f.contentWindow, qa = (s) => [...f.contentDocument.querySelectorAll(s)], app = () => W().CalApp;
+const cards = (n) => waitFor(() => qa('.cm-card').length === n, { timeout: 20000 });
+/** The tick or field in the panel with this text beside it. */
+const named = (text) => qa('#cm-panel label').find((l) => l.textContent.trim() === text);
+
+describe('Slop Calendar Maker: layout options', () => {
+  it('a cover page before the months, and a week without dates, each a tick where it applies', async () => {
+    for (const k of Object.keys(localStorage)) if (k.includes('calendar-maker')) localStorage.removeItem(k);
+    await new Promise((res) => { const r = indexedDB.deleteDatabase('slop-session'); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+    f = document.createElement('iframe');
+    f.style.cssText = 'width:1280px;height:800px;border:0;display:block';
+    f.src = '../../calendar-maker/index.html?country=SE&year=2027';
+    document.body.replaceChildren(f);
+    await waitFor(() => f.contentWindow && f.contentWindow.CalApp && f.contentWindow.CalApp.ready, { timeout: 40000 });
+    await cards(12);
+    const cover = named('Cover page with the title and a picture'), undated = named('Without dates: one page to copy');
+    expect([cover.hidden, undated.hidden].join()).toBe('false,true');
+    cover.querySelector('input').click();
+    await cards(13);
+    app().set({ layout: 'week' });
+    await cards(53);
+    expect([cover.hidden, undated.hidden].join()).toBe('true,false');
+    undated.querySelector('input').click();
+    await cards(1);
+    expect(f.contentWindow.location.hash).toMatch(/undated=1/);
+  }, { timeout: 120000 });
+
+  it('months per page shows what the birthday pages use, and the picture size works for the planners', async () => {
+    app().set({ layout: 'planner', perPage: 12 });
+    await cards(1);
+    const size = qa('#cm-panel .sf-field').find((x) => x.textContent.startsWith(W().SlopI18n.t('calendar-maker.art.size')));
+    expect(size.hidden).toBe(false);
+    app().set({ layout: 'birthday' });
+    await cards(4);
+    const box = qa('.cm-sec-options .sf-field').find((x) => !x.hidden && x.querySelector('select') && !x.closest('[hidden]'));
+    expect(box.querySelector('select').value).toBe('3');
+  }, { timeout: 60000 });
+});
+SlopTest.run({ name: 'Slop Calendar Maker: layout options' });
+</script>
+</body>
+</html>

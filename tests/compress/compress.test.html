@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Compress: the empty page and its sample, JPEG, PNG with fewer colours and lossless, WebP and AVIF, a file size, resize, metadata, undo, the slider, downloads, the assistant and a phone</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; }</style>
+</head>
+<body>
+  <!-- The real page runs in the iframe; the tests drop files, click and type as a person does, and read its DOM and files. -->
+  <iframe id="app" style="width:1280px;height:860px"></iframe>
+  <script src="../harness.js"></script>
+  <script src="../../shared/backup/zip.js"></script>
+  <script src="helpers.js"></script>
+  <script>
+  // Covers: compress/index.html, compress/css/compress.css, compress/css/view.css, compress/i18n/index.js, compress/i18n/en/app.js, compress/i18n/en/panel.js
+  // Covers: compress/js/app/util.js, compress/js/app/items.js, compress/js/app/queue.js, compress/js/app/history.js, compress/js/app/output.js
+  // Covers: compress/js/app/sample.js, compress/js/app/slider.js, compress/js/app/view.js, compress/js/app/list.js, compress/js/app/panel.js
+  // Covers: compress/js/app/foot.js, compress/js/app/main.js, compress/js/app/commands.js, compress/js/app/ai-commands.js
+  // Covers: compress/js/engine/worker.js, compress/js/engine/decode.js, compress/js/engine/av1.js, compress/js/engine/codecs.js, compress/js/engine/run.js
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let W, D, S;
+  const $ = (id) => CP.$(id), shown = CP.shown, add = CP.add, settle = CP.settle, byName = CP.byName, pixels = CP.pixels, click = CP.click, picture = CP.picture;
+  // The app paints once a frame (main.js, a requestAnimationFrame each change asks for): a frame asked for after the
+  // change comes right after that paint, however late a busy machine draws it.
+  const painted = () => new Promise((r) => W.requestAnimationFrame(() => r()));
+  const boot = async (width) => { await CP.boot(width); W = CP.W; D = CP.D; S = CP.S; };
+
+  describe('Slop Compress', () => {
+    it('starts empty: the welcome, the drop zone with a sample, Add pictures… as the main button, no list', async () => {
+      await boot();
+      expect(shown($('cp-empty'))).toBe(true);
+      expect($('cp-work').hidden).toBe(true);
+      expect($('cp-go').textContent).toBe('Add pictures…');
+      expect(D.querySelector('#cp-drop button') !== null).toBe(true);
+      expect($('cp-main').classList.contains('sf-nolist')).toBe(true);
+      expect(D.title).toMatch(/Slop Compress/);
+    }, { timeout: 30000 });
+
+    it('the sample: four pictures are compressed at once, every one smaller, with the saving in the list', async () => {
+      const files = await S.sample();
+      expect(files.length).toBe(4);
+      await add(files);
+      await settle();
+      expect(S.items.count()).toBe(4);
+      for (const x of S.items.all()) { expect(x.status).toBe('done'); expect(x.out.size).toBeLessThan(x.size); }
+      expect($('cp-rows').children.length).toBe(4);
+      expect($('cp-sum').textContent).toMatch(/4 pictures .* smaller/);
+      expect(shown($('cp-list'))).toBe(true);
+      expect($('cp-go').textContent).toBe('Download all 4 (ZIP)');
+      const chart = byName('Sample chart.png');
+      expect(chart.out.fmt).toBe('png');
+      expect(chart.alpha).toBe(true);
+    }, { timeout: 90000 });
+
+    it('lossy PNG keeps the size and the see-through background; the before and after shows both sides', async () => {
+      const x = byName('Sample chart.png'), p = await pixels(x.out.blob);
+      expect(p.w).toBe(1200); expect(p.h).toBe(760);
+      expect(p.data[3]).toBe(0);
+      expect(p.data[(380 * 1200 + 600) * 4 + 3]).toBe(255);
+      S.items.select(x.id); S.items.emit('select');
+      await painted();
+      const im = S.view.slider().images();
+      expect(im.after.getAttribute('src')).toMatch(/^blob:/);
+      expect($('cp-facts').textContent).toMatch(/Compressed .*PNG/);
+    });
+
+    it('lossless PNG gives exactly the same pixels', async () => {
+      click($('cp-png-lossless'));
+      await settle();
+      const x = byName('Sample chart.png'), a = await pixels(x.file), b = await pixels(x.out.blob);
+      let diff = 0;
+      for (let i = 0; i < a.data.length; i++) if (a.data[i] !== b.data[i] && (i % 4 === 3 || a.data[i - (i % 4) + 3] !== 0)) diff++;
+      expect(diff).toBe(0);
+      expect(x.out.size).toBeLessThanOrEqual(x.size);
+    }, { timeout: 60000 });
+
+    it('undo brings the last setting back, and its results at once', async () => {
+      const before = byName('Sample chart.png').out;
+      S.history.undo();
+      expect(S.queue.settings().png).toBe('lossy');
+      const x = byName('Sample chart.png');
+      expect(x.status).toBe('done');
+      expect(x.out).not.toBe(before);
+      await painted();   // the panel follows on the next frame
+      expect($('cp-png-lossy').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('a file size: every picture fits 20 KB, at a lower quality or smaller in pixels when it has to be', async () => {
+      click($('cp-mode-size'));
+      const tgt = $('cp-target');
+      tgt.value = '20'; tgt.dispatchEvent(new W.Event('change', { bubbles: true }));
+      await settle();
+      for (const x of S.items.all()) { expect(x.status).toBe('done'); expect(x.out.size).toBeLessThanOrEqual(20 * 1024); }
+      expect(S.items.all().some((x) => (x.out.q != null && x.out.q < 95) || x.out.w < x.w)).toBe(true);
+      expect($('cp-chips').querySelector('[aria-pressed="true"]')).toBe(null);
+      $('cp-chips').querySelector('[data-kb="100"]').click();
+      expect(S.queue.settings().target).toBe(100);
+      click($('cp-mode-quality'));
+      await settle();
+    }, { timeout: 120000 });
+
+    it('resize on the way: the long edge becomes 800 px, a smaller picture stays as it is', async () => {
+      click($('cp-resize-long'));
+      const v = $('cp-size'); v.value = '800'; v.dispatchEvent(new W.Event('change', { bubbles: true }));
+      await settle();
+      for (const x of S.items.all()) expect(Math.max(x.out.w, x.out.h)).toBe(Math.min(800, Math.max(x.w, x.h)));
+      click($('cp-resize-none'));
+      await settle();
+    }, { timeout: 60000 });
+
+    it('WebP and AVIF are offered where this browser writes them, and the files are real', async () => {
+      const can = S.queue.can();
+      expect($('cp-format-webp').disabled).toBe(!can.webp);
+      expect($('cp-format-avif').disabled).toBe(!can.avif);
+      // Chromium has no canvas AVIF writer; its AV1 encoder (WebCodecs) makes AVIF here, alpha included (engine/av1.js)
+      if (can.av1) expect(S.av1.alpha).toBe(true);
+      for (const fmt of ['webp', 'avif']) {
+        if (!can[fmt]) continue;
+        click($('cp-format-' + fmt));
+        await settle();
+        for (const x of S.items.all()) {
+          expect(x.status).toBe('done');
+          expect(x.out.blob.type).toBe('image/' + fmt);
+          const p = await pixels(x.out.blob);
+          expect(p.w).toBe(x.w); expect(p.h).toBe(x.h);
+        }
+        expect(S.output.nameOf(byName('Sample photo.png'))).toBe('Sample photo.' + fmt);
+      }
+      click($('cp-format-auto'));
+      await settle();
+    }, { timeout: 180000 });
+
+    it('JPEG has no see-through parts: they are filled, and the note says so', async () => {
+      click($('cp-format-jpeg'));
+      await settle();
+      const x = byName('Sample chart.png'), p = await pixels(x.out.blob);
+      expect(x.out.fmt).toBe('jpeg');
+      expect(p.data[3]).toBe(255);
+      expect(p.data[0]).toBeGreaterThan(240);
+      expect(x.out.notes.join(' ')).toMatch(/no see-through parts/);
+      click($('cp-format-auto'));
+      await settle();
+    }, { timeout: 60000 });
+
+    it('downloads: one ZIP of every result with names that do not repeat, or each file', async () => {
+      click($('cp-go'));
+      await waitFor(() => CP.got.length === 1, { timeout: 10000 });
+      expect(CP.got[0].name).toBe('compressed-pictures.zip');
+      const entries = await SlopZip.unzip(CP.got[0].blob);
+      expect(entries.length).toBe(4);
+      expect(new Set(entries.map((e) => e.name)).size).toBe(4);
+      CP.got = [];
+      await S.output.downloadEach();
+      expect(CP.got.length).toBe(4);
+      expect(CP.got.map((g) => g.name)).toContain('Sample chart.png');
+    }, { timeout: 30000 });
+
+    it('the slider moves with the keys and the zoom shows the pixels', async () => {
+      const sl = S.view.slider(), h = sl.handle;
+      h.focus();
+      h.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+      expect(h.getAttribute('aria-valuenow')).toBe('0');
+      h.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+      expect(h.getAttribute('aria-valuenow')).toBe('10');
+      $('cp-zoom-1').click();
+      expect($('cp-zoom-1').getAttribute('aria-pressed')).toBe('true');
+      expect(sl.state().scale).toBe(1);
+      $('cp-zoom-fit').click();
+      expect(sl.state().zoom).toBe('fit');
+    });
+
+    it('remove with Delete, put back with undo; clear the list', async () => {
+      const row = $('cp-rows').querySelector('.cp-pick');
+      row.focus();
+      row.dispatchEvent(new W.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+      await sleep(60);
+      expect(S.items.count()).toBe(3);
+      S.history.undo();
+      await sleep(60);
+      expect(S.items.count()).toBe(4);
+      expect(S.items.all().every((x) => x.status === 'done')).toBe(true);
+    });
+  });
+
+
+  SlopTest.run();
+  </script>
+</body>
+</html>

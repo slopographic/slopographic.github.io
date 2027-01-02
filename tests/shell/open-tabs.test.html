@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Shell · SlopOpenTabs and SlopTabs live side by side</title>
+</head>
+<body>
+  <script src="../harness.js"></script>
+  <script src="../../shared/ui/tabs.js"></script>
+  <script src="../../shell/tabs.js"></script>
+  <script>
+  // Covers: shell/tabs.js, shell/switcher.js, shell/shell.js
+  // The view tab strip (SlopTabs, shared/ui/tabs.js) and the list of open pages (SlopOpenTabs, shell/tabs.js) had the same
+  // global name, so whichever loaded second was lost: the app switcher's open tabs, or an app's tabs. They are two names now.
+  const { describe, it, expect, sleep, run } = SlopTest;
+  describe('two globals, one page', () => {
+    it('SlopTabs is still the view tab strip', () => {
+      expect(typeof window.SlopTabs.mount).toBe('function');
+    });
+    it('SlopOpenTabs lists the other open pages and has this page id', () => {
+      expect(Array.isArray(window.SlopOpenTabs.list())).toBe(true);
+      expect(typeof window.SlopOpenTabs.id).toBe('string');
+      expect(typeof window.SlopOpenTabs.focus).toBe('function');
+    });
+  });
+  describe('focus(tab) says whether the other tab came forward', () => {
+    // browsers ignore the other page's window.focus(), and the switcher row did nothing; now the caller learns it failed
+    it('resolves false when the page does not answer, or answers that it has no focus', async () => {
+      const peer = new BroadcastChannel('slopographic-shell');
+      peer.onmessage = (e) => { if (e.data.type === 'focus' && e.data.to === 'p-cold') peer.postMessage({ type: 'focused', to: e.data.tab, ask: e.data.ask, tab: 'p-cold', ok: false }); };
+      expect(await window.SlopOpenTabs.focus('p-none')).toBe(false);
+      expect(await window.SlopOpenTabs.focus('p-cold')).toBe(false);
+      peer.close();
+    });
+    it('resolves true when the page answers that it has the focus', async () => {
+      const peer = new BroadcastChannel('slopographic-shell');
+      let asked = null;
+      peer.onmessage = (e) => { if (e.data.type === 'focus' && e.data.to === 'p-warm') { asked = e.data; peer.postMessage({ type: 'focused', to: e.data.tab, ask: e.data.ask, tab: 'p-warm', ok: true }); } };
+      const t0 = Date.now();
+      expect(await window.SlopOpenTabs.focus('p-warm')).toBe(true);
+      expect(asked.tab).toBe(window.SlopOpenTabs.id);
+      expect(Date.now() - t0 < 350).toBe(true);   // the answer, not the time-out
+      peer.close();
+      await sleep(10);
+    });
+  });
+  run();
+  </script>
+</body>
+</html>

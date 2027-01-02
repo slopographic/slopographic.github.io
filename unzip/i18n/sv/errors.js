@@ -1,0 +1,27 @@
+/* Slop Unzip, svenska: vad som gick fel, med vanliga ord, och vad man kan göra (util.words: unzip.err.<code>). {name} är
+ * filens namn. Samma nycklar som unzip/i18n/en/errors.js. Regler: shared/i18n/APPS-HOWTO.md. */
+window.SlopI18n && window.SlopI18n.add('sv', {
+  'unzip.err.this_file': 'Filen',
+  'unzip.err.notzip': '{name} är inte en hel ZIP-fil: slutet saknas. Om den fortfarande laddas ned, vänta tills den är klar.',
+  'unzip.err.split': '{name} är en del av ett arkiv som är delat i bitar (.z01, .part2.rar, .001). Slop Unzip öppnar hela arkiv: slå ihop delarna med programmet som skapade dem, eller be om en enda fil.',
+  'unzip.err.damaged': '{name} är skadad eller avkortad och kan inte läsas. Om du laddade ned den, ladda ned den igen.',
+  'unzip.err.method': '{name} använder en komprimering som Slop Unzip inte kan packa upp än ({method}).',
+  'unzip.err.aes': '{name} är låst med AES-kryptering, och webbläsaren kan inte dekryptera den på den här sidan (det kräver en säker https-sida).',
+  'unzip.err.password': '{name} kräver ett lösenord.',
+  'unzip.err.badpass': 'Lösenordet öppnar inte {name}.',
+  'unzip.err.encrypted': '{name} är krypterad på ett sätt som Slop Unzip inte kan öppna än (en krypterad 7z eller RAR).',
+  'unzip.err.unknown': '{name} är inte ett arkiv som Slop Unzip känner till. Den öppnar ZIP, RAR, 7z, TAR, GZ, BZ2, XZ, CAB, ISO med flera.',
+  'unzip.err.zstd': '{name} är komprimerad med Zstandard (.zst), som Slop Unzip inte kan öppna än.',
+  'unzip.err.dmg': '{name} är en skivavbild för Mac (.dmg). Öppna den på en Mac: Slop Unzip läser inte skivavbilder.',
+  'unzip.err.crc': '{name} blev inte som arkivet säger (kontrollsumman stämmer inte), så arkivet är skadat.',
+  'unzip.err.engine': 'Den del av Slop Unzip som läser RAR och 7z startade inte. Ladda om sidan och försök igen. Utan nätverk fungerar den när den har öppnats en gång med nätverk.',
+  'unzip.err.sparse': '{name} är en gles fil (sparse), som Slop Unzip inte kan packa upp än.',
+  'unzip.err.empty': '{name} är tom: det finns inget att öppna.',
+  'unzip.err.memory': '{name} är för stor för att packas upp i den här fliken. Extrahera färre filer åt gången, eller använd en dator med mer minne.',
+  'unzip.err.nottar': '{name} är inte ett TAR-arkiv.',
+  'unzip.err.abort': 'Stoppad.',
+  'unzip.err.write': 'Webbläsaren tillät inte att spara i den mappen. Välj en annan mapp.',
+  'unzip.err.quota': 'Det finns inget utrymme kvar att spara i. Frigör lite utrymme och försök igen.',
+  'unzip.err.busy': 'Vänta tills det som pågår är klart, eller stoppa det först.',
+  'unzip.err.other': '{name} kunde inte läsas: {msg}',
+});

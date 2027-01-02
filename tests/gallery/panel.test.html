@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Gallery: the panel on the right with Import at its foot (1280 and 390)</title>
+<style>body { margin: 0; } iframe { border: 0; display: block; height: 844px; }</style></head>
+<body>
+  <!-- Covers: gallery/js/ui/panel.js, gallery/js/ui/main.js, gallery/css/gallery.css, gallery/index.html, shared/tour/tours/gallery.js -->
+  <script src="../harness.js"></script>
+  <script>
+  const { describe, it, expect, waitFor, sleep } = SlopTest;
+  let F, W, D, G;
+  async function open(width) {
+    if (F) F.remove();
+    F = document.createElement('iframe'); F.style.width = width + 'px'; F.src = '../../gallery/index.html'; document.body.append(F);
+    W = F.contentWindow;
+    await waitFor(() => W.SlopGallery && W.SlopGallery.ready && W.SlopGallery.panel.frame, { timeout: 30000 });
+    D = W.document; G = W.SlopGallery;
+    if (W.SlopBanner && W.SlopBanner.remove) W.SlopBanner.remove();
+    await sleep(100);
+  }
+  const stubPick = () => { let n = 0; W.SlopIntake.pick = () => { n++; return Promise.resolve(null); }; return () => n; };
+
+  describe('Slop Gallery: the right panel', () => {
+    it('at 1280 the panel is right of the photos, holds the library tools, and Import photos at its foot imports', async () => {
+      await open(1280);
+      const imp = D.getElementById('topImport'), panel = D.getElementById('gPanel'), main = D.querySelector('main.grid-area');
+      expect(imp.closest('.sf-p-foot').parentNode).toBe(panel);
+      expect(D.querySelector('header.topbar').contains(imp)).toBe(false);
+      expect(panel.getBoundingClientRect().left).toBeGreaterThanOrEqual(main.getBoundingClientRect().right - 1);
+      expect(imp.getBoundingClientRect().bottom).toBeLessThanOrEqual(W.innerHeight + 0.5);
+      for (const id of ['btnDupes', 'btnBackup', 'btnRestore', 'topSort', 'btnActions']) expect(panel.contains(D.getElementById(id))).toBe(true);
+      expect(D.getElementById('side').contains(D.getElementById('fYear'))).toBe(true);   // the filters stay on the left
+      const picked = stubPick();
+      imp.click();
+      expect(picked()).toBe(1);
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(1280);
+    }, { timeout: 60000 });
+
+    it('the selection names its count', async () => {
+      G.state.select(['a', 'b']);
+      expect(D.querySelector('#gPanel .sf-h').textContent).toBe('Selection (2)');
+      G.state.clearSelection();
+      expect(D.querySelector('#gPanel .sf-h').textContent).toBe('Selection');
+    });
+
+    it('with photos selected the panel downloads, favourites, adds to an album, tags and removes them', async () => {
+      const c = D.createElement('canvas'); c.width = 24; c.height = 16; c.getContext('2d').fillRect(0, 0, 24, 16);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg'));
+      await G.importer.run([{ file: new W.File([blob], 'panel.jpg', { type: 'image/jpeg' }), name: 'panel.jpg' }]);
+      const id = G.library.list().find((m) => m.name === 'panel.jpg').id;
+      const btns = () => [...D.querySelectorAll('#gPanel .sf-btn')].map((b) => b.textContent.replace('▾', '').trim());
+      expect(btns()).not.toContain('Download');
+      G.state.select([id]);
+      for (const l of ['Download', 'Add to favourites', 'Add to album', 'Add tag…', 'Remove from library…']) expect(btns()).toContain(l);
+      const fav = [...D.querySelectorAll('#gPanel .sf-btn')].find((b) => b.textContent === 'Add to favourites');
+      fav.click();
+      await waitFor(() => G.library.photo(id).fav && btns().includes('Remove from favourites'));
+      let asked = null; G.actions.exportIds = (ids) => { asked = ids; };
+      [...D.querySelectorAll('#gPanel .sf-btn')].find((b) => b.textContent === 'Download').click();
+      expect(asked).toEqual([id]);
+      W.SlopUI.confirm = async () => true;
+      [...D.querySelectorAll('#gPanel .sf-btn')].find((b) => b.textContent === 'Remove from library…').click();
+      await waitFor(() => !G.library.photo(id));
+      await waitFor(() => !btns().includes('Download'));
+    }, { timeout: 30000 });
+
+    it('at 390 the closed sheet shows Import photos at the bottom; Library opens the sheet; no sideways scroll', async () => {
+      await open(390);
+      const imp = D.getElementById('topImport'), r = imp.getBoundingClientRect();
+      expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+      expect(r.height).toBeGreaterThan(0);
+      expect(r.bottom).toBeLessThanOrEqual(844.5);
+      expect(r.top).toBeGreaterThan(844 - 120);
+      const picked = stubPick();
+      imp.click();
+      expect(picked()).toBe(1);
+      D.querySelector('#gPanel .sf-foot-more').click();
+      await waitFor(() => D.getElementById('gPanel').classList.contains('ssh-on'));
+    }, { timeout: 60000 });
+  });
+  SlopTest.run({ name: 'Slop Gallery: the right panel' });
+  </script>
+</body>
+</html>

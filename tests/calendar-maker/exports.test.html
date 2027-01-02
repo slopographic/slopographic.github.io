@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Calendar Maker: the files it makes (pictures, PDF in every script, watermark, saved design with photos, .ics)</title>
+  <!-- Covers: calendar-maker/js/app/export.js, calendar-maker/js/app/export-files.js, calendar-maker/js/core/ics-events.js,
+       shared/pagedraw/pdf.js, shared/pagedraw/pdf-text.js, shared/pagedraw/mark.js, shared/pagedraw/fonts.js, shared/pagedraw/screen.js,
+       shared/fonts/pdf-runs.js
+       The language fonts are the real Noto files (tests/pdf/fixtures, SIL OFL); only their download is stubbed. -->
+  <style>body { margin: 0; background: #111; }</style>
+</head>
+<body>
+<script src="../harness.js"></script>
+<script>
+const { describe, it, expect, waitFor } = SlopTest;
+let f = null, saved = [], toasts = [];
+const W = () => f.contentWindow, D = () => f.contentDocument, app = () => W().CalApp;
+const last = () => saved[saved.length - 1];
+const dialog = () => [...D().querySelectorAll('.sui-back:not(.sui-out) .sui-dlg')].pop();
+
+async function open(query = '') {
+  for (const k of Object.keys(localStorage)) if (k.includes('calendar-maker')) localStorage.removeItem(k);
+  if (f) f.remove();
+  await new Promise((res) => { const r = indexedDB.deleteDatabase('slop-session'); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+  f = document.createElement('iframe');
+  f.style.cssText = 'width:1280px;height:800px;border:0;display:block';
+  f.src = '../../calendar-maker/index.html' + query;
+  document.body.append(f);
+  await waitFor(() => W() && app() && app().ready, { timeout: 40000 });
+  W().SlopUI.download = (blob, name) => saved.push({ blob, name });
+  const toast = W().SlopUI.toast;
+  W().SlopUI.toast = (m, ...a) => { toasts.push(m); return toast(m, ...a); };
+}
+const FILES = { 'noto-arabic': 'NotoSansArabic-Regular.ttf', 'noto-hebrew': 'NotoSansHebrew-Regular.ttf', 'noto-devanagari': 'NotoSansDevanagari-Regular.ttf' };
+/** The language fonts as if the person had just said yes (or no). */
+let answer = true, asked = 0;
+async function stubFonts() {
+  await W().SlopPagePdf.prepare([]);
+  const J = W().SlopFontJIT;
+  J.ready = async () => { asked++; return answer; };
+  J.bytes = async (pack) => (FILES[pack] ? (await W().fetch(new URL('../pdf/fixtures/' + FILES[pack], location.href))).arrayBuffer() : null);   // a buffer of the app's own window
+}
+const mark = async (L) => {
+  await app().watermarkUI.set(true);
+  const S = W().SlopWatermarkSpec;
+  app().setWatermark({ spec: S.normalize({ layers: [Object.assign({ kind: 'text', text: 'SAMPLE', colour: '#ff0000', shadow: false, size: 0.08, opacity: 1, position: 'bc', margin: 0.03 }, L)] }) });
+};
+/** Where the pure red is, as fractions of a w × h sheet inside the picture ({ x, y } its corner, px). */
+function red(source, box) {
+  const c = document.createElement('canvas');
+  c.width = source.width; c.height = source.height;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(source, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let l = 1e9, t = 1e9, r = -1, b = -1;
+  for (let i = 0; i < d.length; i += 4) if (d[i] > 230 && d[i + 1] < 40 && d[i + 2] < 40) { const x = (i / 4) % c.width, y = Math.floor(i / 4 / c.width); l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y); }
+  const at = box || { x: 0, y: 0, w: c.width, h: c.height };
+  return [(l - at.x) / at.w, (t - at.y) / at.h, (r - at.x) / at.w, (b - at.y) / at.h];
+}
+const near = (a, b, by = 0.012) => { a.forEach((v, i) => expect(Math.abs(v - b[i]) < by ? 'near' : a.map((x) => x.toFixed(3)).join() + ' is not ' + b.map((x) => x.toFixed(3)).join()).toBe('near')); };
+let pdfjs = null;
+async function read(blob, scale = 2) {
+  if (!pdfjs) { pdfjs = await import('../../vendor/pdfjs/pdf.min.js'); pdfjs.GlobalWorkerOptions.workerSrc = '../../vendor/pdfjs/pdf.worker.min.js'; }
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise, page = await doc.getPage(1), viewport = page.getViewport({ scale });
+  const c = document.createElement('canvas');
+  c.width = viewport.width; c.height = viewport.height;
+  await page.render({ canvasContext: c.getContext('2d'), viewport }).promise;
+  return { canvas: c, text: (await page.getTextContent()).items.map((i) => i.str).join(' ') };
+}
+
+describe('The watermark is in every file where the preview shows it', () => {
+  let shown = null;
+  it('in the picture, with and without bleed, and the picture says it is 300 dpi', async () => {
+    await open('?country=SE&year=2027&paper=A6');
+    app().set({ count: 1, art: 'none', theme: 'minimal', title: 'Åberg' });
+    await mark();
+    await waitFor(() => D().querySelector('.cm-wm') && red(D().querySelector('.cm-wm'))[0] < 1, { timeout: 20000 });
+    shown = red(D().querySelector('.cm-wm'));
+    expect(shown[1]).toBeGreaterThan(0.8);
+    for (const bleed of [0, 5]) {
+      app().set({ bleed });
+      expect(await app().out.png()).toBe(1);
+      const im = await createImageBitmap(last().blob), k = im.width / (105 + 2 * bleed);
+      near(red(im, { x: bleed * k, y: bleed * k, w: 105 * k, h: 148 * k }), shown);
+      const head = new DataView(await last().blob.slice(33, 54).arrayBuffer());
+      expect(head.getUint32(4)).toBe(0x70485973);   // pHYs
+      expect(head.getUint32(8)).toBe(11811);
+    }
+  }, { timeout: 90000 });
+
+  it('in the PDF, on the page and not on the strip that is cut off', async () => {
+    for (const [bleed, marks, outer] of [[0, false, 0], [3, true, 12]]) {
+      app().set({ bleed, marks });
+      const r = await app().out.pdf(), { canvas } = await read(r.blob), k = canvas.width / (105 + 2 * outer);
+      expect(r.sheet.w).toBe(105 + 2 * outer);
+      near(red(canvas, { x: outer * k, y: outer * k, w: 105 * k, h: 148 * k }), shown, 0.02);
+    }
+    app().set({ bleed: 0, marks: false });
+  }, { timeout: 90000 });
+
+  it('turned, at the side, and with letters no standard PDF font has', async () => {
+    await mark({ text: 'Łukasiewicz', position: 'mr', rotate: 30, size: 0.06 });
+    await waitFor(() => red(D().querySelector('.cm-wm'))[3] < 0.7, { timeout: 20000 });
+    const wanted = red(D().querySelector('.cm-wm')), r = await app().out.pdf(), { canvas, text } = await read(r.blob);
+    near(red(canvas), wanted, 0.03);
+    expect(text).toContain('Łukasiewicz');
+    const c = D().createElement('canvas');
+    c.width = 60; c.height = 30;
+    c.getContext('2d').fillStyle = '#ff0000'; c.getContext('2d').fillRect(0, 0, 60, 30);
+    await mark({ kind: 'logo', logo: c.toDataURL('image/png'), position: 'tl', size: 0.3 });
+    await waitFor(() => red(D().querySelector('.cm-wm'))[3] < 0.3, { timeout: 20000 });
+    near(red((await read((await app().out.pdf()).blob)).canvas), red(D().querySelector('.cm-wm')));
+    await app().watermarkUI.set(false);
+  }, { timeout: 90000 });
+});
+
+describe('A PDF in every script', () => {
+  it('saying no to the font saves nothing and says why; trying again makes the PDF', async () => {
+    await open('?country=IN&year=2027&lang=hi-IN');
+    app().set({ count: 1, art: 'none', title: '' });
+    await stubFonts();
+    saved = []; asked = 0; answer = false;
+    expect(await app().out.download()).toBe(null);
+    expect(saved.length).toBe(0);
+    await waitFor(() => dialog(), { timeout: 5000 });
+    expect(dialog().textContent).toMatch(/Devanagari.*Nothing was saved/);
+    answer = true;
+    [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Try again').click();
+    await waitFor(() => saved.length === 1, { timeout: 40000 });
+    expect(last().name).toBe('calendar-2027-month.pdf');
+    const { text } = await read(last().blob);
+    expect(/[ऀ-ॿ]{3}/.test(text)).toBe(true);   // threw "regeneratorRuntime is not defined"
+    expect(text.includes('?')).toBe(false);
+  }, { timeout: 120000 });
+
+  it('a name is measured in the font it is printed in, on the screen too', async () => {
+    app().set({ lang: 'ar-EG', countries: [{ cc: 'EG' }] });
+    const F = W().SlopPageFonts, style = { font: 'humanist', bold: false, size: 3 }, name = 'ثورة ٢٥ يناير وعيد الشرطة';
+    await app().out.pdf();
+    expect(F.css('humanist')).toContain('PageDraw noto-arabic');
+    const kit = W().fontkit.create(new (W().Uint8Array)(await W().SlopFontJIT.bytes('noto-arabic')));
+    const words = name.split(' ').reduce((n, w) => n + kit.layout(w).advanceWidth, 0) / kit.unitsPerEm * 3 + 4 * F.measure(' ', style);
+    expect(Math.abs(F.measure(name, style) / words - 1)).toBeLessThan(0.03);
+    await waitFor(() => [...D().querySelectorAll('#cm-pages text')].some((n) => n.getAttribute('font-family').includes('noto-arabic')), { timeout: 20000 });
+    const line = [...D().querySelectorAll('#cm-pages text')].find((n) => n.textContent.includes('(يوم'));
+    expect(line.getAttribute('direction')).toBe('rtl');
+  }, { timeout: 90000 });
+
+  it('emoji and signs no font has are small pictures, and nothing is written as "?"', async () => {
+    app().set({ lang: 'en-GB', countries: [], events: [{ date: '2027-01-12', text: '🎂 Anna 👨‍👩‍👧 ❤️', yearly: true }, { date: '2027-01-14', text: 'Oslo ✈ ★', yearly: false }] });
+    const r = await app().out.pdf(), { text } = await read(r.blob), L = W().PDFLib;
+    expect(text).toContain('Anna');
+    expect(text.includes('?')).toBe(false);
+    const page = (await L.PDFDocument.load(await r.blob.arrayBuffer())).getPage(0), pictures = page.node.Resources().lookup(L.PDFName.of('XObject')).keys().length;
+    expect(pictures).toBe(5);
+  }, { timeout: 60000 });
+});
+
+describe('The saved design', () => {
+  const photo = async (colour) => { const c = document.createElement('canvas'); c.width = 80; c.height = 60; const g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, 80, 60); return new (W().File)([await new Promise((res) => c.toBlob(res, 'image/png'))], colour + '.png', { type: 'image/png' }); };
+  const centre = (p) => { const c = document.createElement('canvas'); c.width = c.height = 1; const g = c.getContext('2d'); g.drawImage(p.image, 0, 0, 1, 1); return [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)].join(); };
+
+  it('is the small .json without photos, and with them a zip that brings each back to its month and its crop', async () => {
+    await open('?country=SE&year=2027');
+    app().set({ title: 'Åbergs', photo: 'top' });
+    saved = [];
+    await app().out.saveDesign();
+    expect(last().name).toBe('åbergs-2027-month.calendar.json');
+    expect('photos' in JSON.parse(await last().blob.text())).toBe(false);
+    await app().setPhoto(0, await photo('red'));
+    await app().setPhoto(3, await photo('blue'));
+    app().photos[3].at = { x: 0.25, y: 1 };
+    toasts = [];
+    await app().out.saveDesign();
+    expect(last().name).toBe('åbergs-2027-month.calendar.zip');
+    expect(toasts.join()).toContain('its 2 pictures');
+    const zip = new (W().File)([last().blob], 'my copy.zip');
+
+    app().reset();
+    await app().setPhoto(1, await photo('lime'));   // of the calendar that is replaced
+    const places = [], setPhoto = app().setPhoto;
+    app().setPhoto = (i, blob, o) => { places.push([i, blob.type, o && o.at ? [o.at.x, o.at.y].join() : '']); return setPhoto(i, blob, o); };
+    await app().out.openDesign(zip);
+    app().setPhoto = setPhoto;
+    expect(JSON.stringify(places)).toBe('[[0,"image/png",""],[3,"image/png","0.25,1"]]');
+    expect(app().design.title).toBe('Åbergs');
+    expect(app().photos.map((p, i) => (p ? i + ':' + centre(p) : '')).filter(Boolean).join(' ')).toBe('0:255,0,0 3:0,0,255');
+  }, { timeout: 90000 });
+
+  it('a design from before opens as it did; one whose photos are gone says so; another zip is refused', async () => {
+    const old = { app: 'calendar-maker', v: 1, design: Object.assign({}, app().design, { year: 2031 }), watermark: { on: false, spec: null } };
+    const file = (data, name) => new (W().File)([data], name);
+    await app().out.openDesign(file(JSON.stringify(old), 'x.calendar.json'));
+    expect(app().design.year).toBe(2031);
+    toasts = [];
+    await app().out.openDesign(file(JSON.stringify(Object.assign(old, { photos: [{ slot: 0, file: 'photos/01.jpg' }] })), 'design.json'));
+    expect(toasts.join()).toContain('1 picture of this design was not found');
+    let why = '';
+    try { await app().out.openDesign(file(await (await W().SlopZip.zip([{ name: 'a.txt', data: 'a' }])).arrayBuffer(), 'a.zip')); } catch (e) { why = e.message; }
+    expect(why).toContain('not a saved calendar design');
+  }, { timeout: 60000 });
+});
+
+describe('The .ics file', () => {
+  it('holds each holiday as a free day and an own date once, with its repeat', async () => {
+    app().set({ year: 2027, count: 12, countries: [{ cc: 'SE' }], events: [{ date: '1987-05-03', text: 'Anna', yearly: true }, { date: '2027-07-05', end: '2027-07-18', text: 'Sea', yearly: false }] });
+    saved = [];
+    const n = await app().out.ics(), text = await last().blob.text();
+    expect(text.match(/BEGIN:VEVENT/g).length).toBe(n);
+    expect(text.match(/TRANSP:TRANSPARENT/g).length).toBe(n);
+    expect(text.match(/SUMMARY:Anna/g).length).toBe(1);
+    expect(text).toMatch(/DTSTART;VALUE=DATE:19870503\r\nDTEND;VALUE=DATE:19870504\r\nSUMMARY:Anna\r\nTRANSP:TRANSPARENT\r\nRRULE:FREQ=YEARLY\r\n/);
+    expect(text).toMatch(/DTSTART;VALUE=DATE:20270705\r\nDTEND;VALUE=DATE:20270719/);
+    expect(new Set(text.match(/UID:.*/g)).size).toBe(n);
+  }, { timeout: 60000 });
+});
+
+SlopTest.run({ name: 'Calendar Maker: files' });
+</script>
+</body>
+</html>

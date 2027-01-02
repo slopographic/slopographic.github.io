@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Slop Diagram on a phone: 390 px, a finger, the bottom sheet</title>
+<style>body { margin: 0; } iframe { width: 390px; height: 844px; border: 0; display: block; }</style></head>
+<body>
+<iframe id="app"></iframe>
+<script src="../harness.js"></script>
+<script src="helpers.js"></script>
+<script>
+// Covers: diagram/index.html, diagram/css/diagram.css, diagram/css/canvas.css, diagram/css/text.css, diagram/js/main.js, diagram/js/panel.js
+// Covers: diagram/js/toolbar.js, diagram/js/pointer.js, diagram/js/view.js, diagram/js/textmode.js
+const { describe, it, expect, waitFor, run } = SlopTest;
+const fr = document.getElementById('app');
+let W, D, S;
+const inView = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= -0.5 && r.right <= 390.5 && r.top >= -0.5 && r.bottom <= 844.5; };
+
+describe('Slop Diagram at 390 px', () => {
+  it('fits the width: no sideways scroll, every bar button and the start card in view', async () => {
+    ({ W, D, S } = await DT.open(fr));
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+    const shown = [...D.querySelectorAll('#dg-tools button')].filter((b) => b.getBoundingClientRect().width > 0);
+    expect(shown.length).toBeGreaterThan(8);
+    for (const b of shown) expect(inView(b)).toBe(true);
+    expect(inView(D.querySelector('.dg-empty-card'))).toBe(true);
+    for (const b of D.querySelectorAll('.dg-empty-card .sui-btn')) expect(b.getBoundingClientRect().height).toBeGreaterThanOrEqual(34);
+  }, { timeout: 40000 });
+
+  it('the panel is a bottom sheet whose foot keeps Download in view; Settings opens the whole sheet', async () => {
+    const dl = D.getElementById('dg-download');
+    expect(inView(dl)).toBe(true);
+    expect(dl.getBoundingClientRect().bottom).toBeGreaterThan(700);
+    expect(D.getElementById('dg-main').classList.contains('sf-phone')).toBe(true);
+    const more = [...D.querySelectorAll('#dg-panel .sf-foot-more, #dg-panel .sf-p-foot button')].find((b) => /Settings/.test(b.textContent));
+    expect(!!more).toBe(true);
+    more.click();
+    await DT.wait(400);
+    expect(inView(D.getElementById('dg-p-title'))).toBe(true);
+    W.DG.main.frame().closeSheet();
+    await DT.wait(300);
+  });
+
+  it('a finger: a tap on a shape adds a box in view, a drag on the canvas pans, a tap on the canvas clears the selection', async () => {
+    D.getElementById('dg-add-box').click();
+    await DT.wait(60);
+    const n = S.doc().nodes[0], el = D.querySelector(`[data-node="${n.id}"] .dg-shape`);
+    const st = D.getElementById('dg-stage').getBoundingClientRect(), r = el.getBoundingClientRect();
+    expect(r.left >= st.left && r.right <= st.right && r.top >= st.top && r.bottom <= st.bottom).toBe(true);
+    expect(S.selected()).toEqual([n.id]);
+    const pan = W.DG.view.pan(), from = { x: st.left + 30, y: st.top + 40 };
+    await DT.drag(W, from, { x: from.x + 60, y: from.y + 50 }, { type: 'touch' });
+    expect(W.DG.view.pan().x).toBe(pan.x + 60);
+    expect(S.selected()).toEqual([n.id]);
+    await DT.tap(W, from, { type: 'touch' });
+    expect(S.selected()).toEqual([]);
+  });
+
+  it('Split puts the text above the canvas, both in view', async () => {
+    D.querySelector('.dg-mode[data-mode="split"]').click();
+    await DT.wait(60);
+    const tp = D.getElementById('dg-textpane').getBoundingClientRect(), st = D.getElementById('dg-stage').getBoundingClientRect();
+    expect(tp.bottom).toBeLessThanOrEqual(st.top + 1);
+    expect(tp.width).toBeGreaterThan(380);
+    expect(st.height).toBeGreaterThan(150);
+    expect(D.getElementById('dg-text').value).toMatch(/^flowchart TD/);
+    expect(D.documentElement.scrollWidth).toBeLessThanOrEqual(390);
+  });
+});
+run({ name: 'Slop Diagram on a phone' });
+</script>
+</body>
+</html>

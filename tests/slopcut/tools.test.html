@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SlopCut freeze frame, reverse, green screen and voiceover</title>
+  <style>body { margin: 0; background: #111; } iframe { border: 0; display: block; } #app { width: 1280px; height: 760px; }</style>
+</head>
+<body>
+  <!-- The real app in a same-origin iframe; the specs drive window.SE inside (slopedit.helpers.js boots it). -->
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script src="slopedit.helpers.js"></script>
+  <script src="freeze.spec.js"></script>
+  <script src="chroma.spec.js"></script>
+  <script src="voiceover.spec.js"></script>
+  <script>SlopTest.run({ name: 'SlopCut freeze frame, reverse, green screen and voiceover' });</script>
+</body>
+</html>

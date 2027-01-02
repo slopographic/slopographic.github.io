@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>PhotoSlop config file tests</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1280px; height: 760px; border: 0; }</style>
+</head>
+<body>
+  <!-- Covers: photoslop/js/io/config.js, photoslop/js/io/isolate.js -->
+  <script src="../harness.js"></script>
+  <script src="fresh-app.js"></script>
+  <script>
+  const { describe, it, expect } = SlopTest;
+  let W, win;
+  const pixel = (c, x, y) => [...c.getContext('2d', { willReadFrequently: true }).getImageData(x, y, 1, 1).data];
+  const docKind = () => win.SlopConfig.kinds('photoslop').find((k) => k.kind === 'document');
+
+  describe('File ▸ Config: the document kind', () => {
+    it('boots', async () => { ({ W, win } = await freshApp()); expect(!!docKind()).toBe(true); }, { timeout: 40000 });
+
+    it('export then import keeps visible, locked and the position of a picture', async () => {
+      W.newDocTab(120, 80, '#ffffff', 'Cfg');
+      const c = W.mkCanvas(20, 10), g = W.cx(c); g.fillStyle = '#ff0000'; g.fillRect(0, 0, 20, 10);
+      const L = W.addLayer({ name: 'Red', canvas: c, x: 10, y: 10 }, 'Add Red');
+      W.setLayerProps(W.D.layers[0].id, { visible: false, locked: true }, 'Hide');
+      const data = await docKind().read();
+      expect(data.layers.map((l) => [l.visible, l.locked])).toEqual([[false, true], [true, false]]);
+      expect([data.layers[1].x, data.layers[1].y]).toEqual([10, 10]);
+      await docKind().apply(data, { name: 'Imported' });
+      win.document.querySelectorAll('.sui-back').forEach((b) => b.remove());   // the "add the pictures" dialog
+      expect(W.D.layers.map((l) => [l.visible, l.locked])).toEqual([[false, true], [true, false]]);
+      const blob = await new Promise((r) => L.canvas.toBlob(r, 'image/png'));
+      expect(await win.PSConfig.place(new win.File([blob], data.layers[1].image.name, { type: 'image/png' }))).toBe(true);
+      const R = W.D.layers[1];
+      expect(pixel(R.canvas, 10 - R.x, 10 - R.y)).toEqual([255, 0, 0, 255]);
+      expect(pixel(W.flattenCanvas('#ffffff'), 35, 25)[1]).toBe(255);   // not drawn again at twice the offset
+    });
+  });
+
+  describe('Layer ▸ Isolate Subject', () => {
+    it('the Slop Drive file is named after the layer, made safe, with .png', async () => {
+      W.newDocTab(60, 40, '#ffffff', 'Iso');
+      W.addLayer({ name: 'a/b', canvas: W.mkCanvas(60, 40) }, 'Add');
+      const saved = win.SlopHub, put = [];
+      win.SlopHub = { put: async (blob, meta) => { put.push(meta); return 'f1'; }, sendTo: async () => {} };
+      try { await W.isolateSubject(); } finally { win.SlopHub = saved; }
+      expect(put.length).toBe(1);
+      expect(put[0].name).toBe('a-b.png');
+    });
+  });
+  SlopTest.run({ name: 'PhotoSlop config file' });
+  </script>
+</body>
+</html>

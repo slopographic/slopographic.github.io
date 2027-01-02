@@ -1,0 +1,30 @@
+/* Slop PDF — the Crop tool (pdf/js/crop): the page drawn whole over the page view, the crop box with its eight handles
+   (the outside dimmed), and the panel's margin fields. Loaded with the tool (<template id="pdf-crop">). */
+.crop-stage { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg); background-image: radial-gradient(var(--dots) 1px, transparent 1px); background-size: 16px 16px; touch-action: none; user-select: none; -webkit-user-select: none; padding-bottom: 64px; box-sizing: border-box; }
+.app:not([data-mode="page"]) .crop-stage { display: none; }
+.crop-sheet { position: relative; flex: none; overflow: hidden; background: #fff; box-shadow: 0 4px 24px rgba(0, 0, 0, .35); cursor: crosshair; }
+.crop-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.crop-raster, .crop-annots { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.crop-box { position: absolute; box-sizing: border-box; border: 1.5px solid var(--lime); box-shadow: 0 0 0 100vmax rgba(120, 120, 128, .72); cursor: move; } /* grey: dims a white page and a dark one */
+.crop-dim { position: absolute; inset: 0; border: 1px dashed rgba(10, 10, 10, .6); pointer-events: none; }
+.crop-h { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; box-sizing: border-box; background: var(--lime); border: 1.5px solid #0a0a0a; border-radius: 3px; touch-action: none; }
+.crop-h.h-nw { left: 0; top: 0; cursor: nwse-resize; } .crop-h.h-n { left: 50%; top: 0; cursor: ns-resize; }
+.crop-h.h-ne { left: 100%; top: 0; cursor: nesw-resize; } .crop-h.h-e { left: 100%; top: 50%; cursor: ew-resize; }
+.crop-h.h-se { left: 100%; top: 100%; cursor: nwse-resize; } .crop-h.h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.crop-h.h-sw { left: 0; top: 100%; cursor: nesw-resize; } .crop-h.h-w { left: 0; top: 50%; cursor: ew-resize; }
+@media (pointer: coarse) {
+  .crop-h { width: 20px; height: 20px; margin: -10px 0 0 -10px; }
+  .crop-h::after { content: ''; position: absolute; left: 50%; top: 50%; width: var(--slop-hit, 44px); height: var(--slop-hit, 44px); transform: translate(-50%, -50%); }
+}
+.crop-stage.dragging, .crop-stage.dragging * { cursor: grabbing; }
+.crop-unit { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 8px; }
+.crop-margins { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+.crop-m { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.crop-m .pp-label { font-size: 12px; }
+.crop-margins .inp { width: 100%; min-width: 0; box-sizing: border-box; }
+.crop-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; padding: 6px; border-radius: 12px; background: var(--panel); box-shadow: 0 4px 18px rgba(0, 0, 0, .3); z-index: 1; }
+.crop-bar .btn { min-height: 36px; }
+@media (pointer: coarse) { .crop-bar .btn { min-height: var(--slop-hit, 44px); } }
+.crop-size { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.crop-other { margin-top: 8px; }
+:root[data-slop-theme="classic"] .crop-h { border-radius: 0; }

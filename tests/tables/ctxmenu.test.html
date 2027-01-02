@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Slop Tables context menus</title>
+  <style>body { margin: 0; background: #111; } iframe { width: 1200px; height: 720px; border: 0; display: block; }</style>
+</head>
+<body>
+  <iframe id="app"></iframe>
+  <script src="../harness.js"></script>
+  <script>
+  // Covers: tables/js/ui/ctxmenu.js, tables/js/ui/commands.js, tables/js/ui/actions.js (insert and delete rows and columns)
+  const { describe, it, expect, waitFor } = SlopTest;
+  let win, doc, T;
+  const rows = () => [...doc.querySelectorAll('.sui-menu[data-level="0"] .sui-row')];
+  const labels = () => rows().map((r) => r.querySelector('.sui-lbl').textContent);
+  const pick = (label) => { const r = rows().find((x) => x.querySelector('.sui-lbl').textContent === label); if (!r) throw new Error('no menu row ' + label + ' in ' + labels().join(' | ')); r.click(); };
+  const rc = (r, c) => doc.querySelector(`#cells [data-rc="${r},${c}"]`);
+  const rightClick = (el) => { const b = el.getBoundingClientRect(); el.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 4, clientY: b.top + 4, detail: 1 })); };
+  const keyOn = (el, key, shiftKey = false) => { const ev = new win.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }); el.dispatchEvent(ev); return ev; };
+
+  describe('Slop Tables context menus', () => {
+    it('boots the app and fills a small sheet', async () => {
+      const fr = document.getElementById('app');
+      fr.src = '../../tables/index.html';
+      await waitFor(() => fr.contentWindow && fr.contentWindow.SlopTables && fr.contentWindow.SlopTables.ready, { timeout: 30000 });
+      win = fr.contentWindow; doc = fr.contentDocument; T = win.SlopTables;
+      T.setCell('A1', 'alpha'); T.setCell('B1', '2'); T.setCell('A2', '3'); T.setCell('B2', '4');
+      T.select('A1');
+      await waitFor(() => T.el('A1'), { timeout: 5000 });
+      expect(!!T.el('B2')).toBe(true);
+    });
+
+    it('right-click on a cell selects it and offers Edit cell, clipboard, and format rows', async () => {
+      rightClick(rc(1, 1));
+      expect(T.S.sel.r).toBe(1);
+      expect(T.S.sel.c).toBe(1);
+      expect(labels()).toContain('Edit cell');
+      expect(labels()).toContain('Copy');
+      expect(labels()).toContain('Bold');
+      expect(labels()).toContain('Number format');
+      expect(labels()).toContain('Clear contents');
+      pick('Bold');
+      await waitFor(() => Number(win.getComputedStyle(T.el('B2')).fontWeight) >= 600, { timeout: 3000 });
+      expect(T.value('B2')).toBe(4);
+    });
+
+    it('Clear contents from the cell menu empties the cell', () => {
+      rightClick(rc(0, 0));
+      pick('Clear contents');
+      expect(T.value('A1')).toBe(null);
+    });
+
+    it('right-click on a multi-cell selection offers the selection menu without Edit cell', () => {
+      T.setCell('A1', 'alpha');
+      T.select('A1');
+      keyOn(doc.getElementById('grid'), 'ArrowDown', true); // Shift+Down extends the selection
+      rightClick(rc(0, 0));
+      expect(labels()).not.toContain('Edit cell');
+      expect(labels()).toContain('Copy');
+      doc.querySelector('.sui-menu').remove();
+    });
+
+    it('right-click on a row header offers Select row and Hide row, and Hide row hides it', () => {
+      const rh = doc.querySelector('.rh[data-r="1"]');
+      rightClick(rh);
+      expect(labels()).toContain('Select row');
+      expect(labels()).toContain('Hide row');
+      pick('Hide row');
+      expect(T.sheet.isRowHidden(1)).toBe(true);
+      rightClick(doc.querySelector('.rh[data-r="0"]'));
+      expect(labels()).toContain('Show all rows and columns');
+      pick('Show all rows and columns');
+      expect(T.sheet.isRowHidden(1)).toBe(false);
+    });
+
+    it('right-click on a column header offers Select column and Hide column', () => {
+      rightClick(doc.querySelector('.ch[data-c="1"]'));
+      expect(labels()).toContain('Select column');
+      expect(labels()).toContain('Hide column');
+      pick('Select column');
+      expect(T.S.sel.c).toBe(1);
+      expect(T.S.sel.ec).toBe(1);
+    });
+
+    it('Clear and Hide from a header act on every selected row or column, and keep the selection', () => {
+      for (let r = 1; r <= 6; r++) T.setCell('H' + r, String(r));
+      T.S.sel = { r: 1, c: 0, er: 5, ec: 16383 };   // rows 2-6, as a drag over their headers selects
+      rightClick(doc.querySelector('.rh[data-r="3"]'));
+      expect(labels()).toContain('Hide rows 2–6');
+      pick('Clear contents');
+      expect([2, 3, 4, 5, 6].map((r) => T.value('H' + r))).toEqual([null, null, null, null, null]);
+      expect(T.value('H1')).toBe(1);
+      expect([T.S.sel.r, T.S.sel.er]).toEqual([1, 5]);
+      rightClick(doc.querySelector('.rh[data-r="3"]'));
+      pick('Hide rows 2–6');
+      expect([1, 2, 3, 4, 5].every((r) => T.sheet.isRowHidden(r))).toBe(true);
+      expect(T.sheet.isRowHidden(0) || T.sheet.isRowHidden(6)).toBe(false);
+      T.undo();
+      expect(T.sheet.isRowHidden(3)).toBe(false);
+      T.undo();
+      expect(T.value('H4')).toBe(4);
+      T.S.sel = { r: 0, c: 6, er: 1048575, ec: 7 };   // columns G and H
+      rightClick(doc.querySelector('.ch[data-c="7"]'));
+      pick('Hide columns G–H');
+      expect(T.sheet.isColHidden(6) && T.sheet.isColHidden(7)).toBe(true);
+      T.undo();
+      expect(T.sheet.isColHidden(6)).toBe(false);
+    });
+
+    it('the row header menu inserts a row above: the cells move down, formulas follow, and undo takes it back', () => {
+      for (let r = 1; r <= 9; r++) T.setCell('D' + r, String(r));
+      T.setCell('D10', '=SUM(D1:D9)');
+      rightClick(doc.querySelector('.rh[data-r="2"]')); // column B is still selected: the right-click selects row 3
+      expect(T.S.sel.r).toBe(2);
+      expect(T.S.sel.er).toBe(2);
+      expect(labels()).toContain('Insert row below');
+      expect(labels()).toContain('Delete row');
+      pick('Insert row above');
+      expect(T.sheet.get(10, 3).f).toBe('SUM(D1:D10)');
+      expect(T.value('D3')).toBe(null);
+      expect(T.value('D4')).toBe(3);
+      expect(T.value('D11')).toBe(45);
+      T.undo();
+      expect(T.sheet.get(9, 3).f).toBe('SUM(D1:D9)');
+      expect(T.value('D3')).toBe(3);
+    });
+
+    it('the column header menu deletes a column (a reference into it becomes #REF!), and Ctrl+Alt+= inserts lines', () => {
+      T.setCell('E1', '5'); T.setCell('F1', '=E1+1');
+      rightClick(doc.querySelector('.ch[data-c="4"]'));
+      expect(labels()).toContain('Insert column left');
+      expect(labels()).toContain('Insert column right');
+      pick('Delete column');
+      expect(T.sheet.get(0, 4).f).toBe('#REF!+1');
+      T.undo();
+      expect(T.sheet.get(0, 5).f).toBe('E1+1');
+      const cmds = win.SlopCmd.list();
+      expect(cmds.find((c) => c.id === 'edit.insertLines').keys).toEqual(['Mod+Alt+=']);
+      expect(cmds.find((c) => c.id === 'edit.deleteLines').keys).toEqual(['Mod+Alt+-']);
+      T.select('E1');
+      T.command('edit.insertLines'); // one cell selected: a row above it
+      expect(T.value('E2')).toBe(5);
+      expect(T.sheet.get(1, 5).f).toBe('E2+1');
+      T.select('E1');
+      T.command('edit.deleteLines');
+      expect(T.value('E1')).toBe(5);
+    });
+
+    it('right-click on a sheet tab offers rename, delete and add, and Add sheet adds one', () => {
+      const before = T.wb.sheets.length;
+      rightClick(doc.querySelector('.tab[data-i="0"]'));
+      expect(labels()).toContain('Rename…');
+      expect(labels()).toContain('Delete sheet');
+      pick('Add sheet');
+      expect(T.wb.sheets.length).toBe(before + 1);
+    });
+
+    it('the Menu key on the focused sheet tab opens the tab menu', () => {
+      const tab = doc.querySelector('.tab[data-i="0"]');
+      tab.focus();
+      const ev = keyOn(tab, 'ContextMenu');
+      expect(ev.defaultPrevented).toBe(true);
+      expect(labels()).toContain('Rename…');
+      doc.querySelector('.sui-menu').remove();
+    });
+
+    it('Shift+F10 on the grid opens the selection menu', () => {
+      const grid = doc.getElementById('grid');
+      T.select('B2');
+      grid.focus();
+      const ev = keyOn(grid, 'F10', true);
+      expect(ev.defaultPrevented).toBe(true);
+      expect(labels()).toContain('Edit cell');
+      doc.querySelector('.sui-menu').remove();
+    });
+  });
+  SlopTest.run({ name: 'Slop Tables context menus' });
+  </script>
+</body>
+</html>
